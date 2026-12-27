@@ -19,12 +19,13 @@ import { computeStateVectors } from './utils/stateVector';
 import { AboutContactView } from './components/AboutContactView';
 import { AssetCard } from './components/AssetCard';
 import { AssetDetailModal } from './components/AssetDetailModal';
+import { DarkGeometryView } from './components/DarkGeometryView';
 import { LiquidityGridChart } from './components/LiquidityGridChart';
 import { MarketSnapshotPanel } from './components/MarketSnapshotPanel';
 import { SecurityReviewView } from './components/SecurityReviewView';
 import { SourceModal } from './components/SourceModal';
 
-type AppTab = 'home' | 'about' | 'audit';
+type AppTab = 'home' | 'geometry' | 'about' | 'audit';
 type CategoryFilter = 'ALL' | AssetCategory;
 
 function loadInitialAssets(): AssetItem[] {
@@ -371,6 +372,7 @@ export default function App() {
 
   const navItems: { id: AppTab; label: string }[] = [
     { id: 'home', label: 'Trang chủ' },
+    { id: 'geometry', label: 'Hình học tối' },
     { id: 'about', label: 'Giới thiệu' },
     { id: 'audit', label: 'Bảo mật' },
   ];
@@ -433,7 +435,11 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-grow max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <main
+        className={`flex-grow w-full mx-auto px-4 sm:px-6 lg:px-8 ${
+          activeTab === 'geometry' ? 'max-w-[1440px] py-4 sm:py-5' : 'max-w-6xl py-6 sm:py-8'
+        }`}
+      >
         {activeTab === 'home' && (
           <div className="space-y-6">
             {/* TOP OF HOME: 3-Cluster Satellite Liquidity Chart */}
@@ -587,6 +593,15 @@ export default function App() {
               </span>
             </div>
           </div>
+        )}
+
+        {activeTab === 'geometry' && (
+          <DarkGeometryView
+            assets={enrichedAssets}
+            selectedAssetId={selectedAssetId}
+            onSelectAsset={setSelectedAssetId}
+            onOpenDetail={setDetailAssetId}
+          />
         )}
 
         {activeTab === 'about' && <AboutContactView />}
