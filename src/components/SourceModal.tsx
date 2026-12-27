@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Check, Copy, FileJson, X } from 'lucide-react';
-import { SAMPLE_JSON_SCHEMA } from '../data/defaultAssets';
+import { Check, Copy, FileSpreadsheet, X } from 'lucide-react';
+import { DEFAULT_LOCAL_CSV_URL } from '../data/defaultAssets';
 import { copyToClipboard } from '../utils/formatters';
 import { validateGitHubJsonUrl } from '../utils/security';
 
@@ -11,6 +11,9 @@ interface SourceModalProps {
   onSave: (validUrl: string) => void;
   onResetDefault: () => void;
 }
+
+const CSV_HEADER_EXAMPLE =
+  'Mã asset,Phân loại layer,Địa chỉ hợp đồng,Địa chỉ nhà phát triển,Thông tin tóm tắt asset,Định vị chức năng trong Mega Liquidity Pool,Định vị chức năng trong A2A,Định vị chức năng trong R2R';
 
 export function SourceModal({
   isOpen,
@@ -44,8 +47,6 @@ export function SourceModal({
 
   if (!isOpen) return null;
 
-  const sampleJsonText = JSON.stringify(SAMPLE_JSON_SCHEMA, null, 2);
-
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const check = validateGitHubJsonUrl(urlInput);
@@ -58,7 +59,7 @@ export function SourceModal({
   };
 
   const handleCopy = async () => {
-    const ok = await copyToClipboard(sampleJsonText);
+    const ok = await copyToClipboard(CSV_HEADER_EXAMPLE);
     if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2200);
@@ -80,14 +81,14 @@ export function SourceModal({
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
-              <FileJson className="w-5 h-5" />
+              <FileSpreadsheet className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h3 id="source-modal-title" className="text-base font-semibold text-slate-900">
-                Nguồn danh mục GitHub JSON
+                Nguồn danh sách Asset (CSV / GitHub)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Đọc danh sách tài sản từ JSON trước, sau đó đồng bộ giá từ Binance API & on-chain.
+                Mặc định đọc tệp chính thức <span className="font-mono text-slate-700">{DEFAULT_LOCAL_CSV_URL}</span> được đồng bộ cùng repo GitHub.
               </p>
             </div>
           </div>
@@ -103,18 +104,18 @@ export function SourceModal({
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
-            <label htmlFor="github-json-url" className="block text-xs font-medium text-slate-700 mb-1.5">
-              URL tệp Raw JSON trên GitHub (HTTPS)
+            <label htmlFor="github-source-url" className="block text-xs font-medium text-slate-700 mb-1.5">
+              URL Raw GitHub (.csv hoặc .json — tùy chọn ghi đè)
             </label>
             <input
-              id="github-json-url"
+              id="github-source-url"
               type="url"
               value={urlInput}
               onChange={(e) => {
                 setUrlInput(e.target.value);
                 if (errorMsg) setErrorMsg(null);
               }}
-              placeholder="https://raw.githubusercontent.com/username/repo/main/assets.json"
+              placeholder="https://raw.githubusercontent.com/username/repo/main/public/data/assets.csv"
               className="w-full px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-300 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
             />
             {errorMsg ? (
@@ -135,7 +136,7 @@ export function SourceModal({
               onClick={onResetDefault}
               className="text-xs font-medium text-rose-600 hover:text-rose-700 underline underline-offset-2 cursor-pointer"
             >
-              Khôi phục danh mục mặc định
+              Dùng tệp CSV chính thức
             </button>
             <div className="flex items-center gap-2">
               <button
@@ -144,7 +145,7 @@ export function SourceModal({
                 className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? 'Đã sao chép' : 'Sao chép mẫu'}</span>
+                <span>{copied ? 'Đã sao chép' : 'Copy dòng tiêu đề'}</span>
               </button>
               <button
                 type="submit"
@@ -158,9 +159,11 @@ export function SourceModal({
         </form>
 
         <div className="space-y-1.5">
-          <span className="text-xs font-medium text-slate-600 block">Cấu trúc tệp assets.json mẫu</span>
-          <pre className="text-[11px] font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 overflow-x-auto max-h-48 leading-relaxed">
-            {sampleJsonText}
+          <span className="text-xs font-medium text-slate-600 block">
+            Định dạng cột chính thức (Lập danh sách asset.csv)
+          </span>
+          <pre className="text-[11px] font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 overflow-x-auto leading-relaxed">
+            {CSV_HEADER_EXAMPLE.split(',').map((col, idx) => `${idx + 1}. ${col}`).join('\n')}
           </pre>
         </div>
       </div>

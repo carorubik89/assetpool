@@ -1,4 +1,6 @@
 import { AssetItem, DailyCandle } from '../types/asset';
+import { DEFAULT_LOCAL_CSV_URL } from '../data/defaultAssets';
+import { parseOfficialAssetsCsv } from '../utils/csvParser';
 import {
   formatLiquidityUsd,
   getSafeImageUrl,
@@ -9,7 +11,7 @@ import {
 } from '../utils/security';
 
 const FETCH_TIMEOUT_MS = 8000;
-const MAX_JSON_BYTES = 512 * 1024; // 512 KB cap to prevent oversized payloads
+const MAX_PAYLOAD_BYTES = 512 * 1024; // 512 KB cap to prevent oversized payloads
 const KLINES_LIMIT = 65; // Enough for 60d range, r_60, ADX(14), RSI(14), ER(10)
 
 async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise<Response> {
@@ -26,66 +28,124 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise
   }
 }
 
-export interface GitHubSyncResult {
-  status: 'default' | 'ok' | 'error';
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function runInBatches<T>(
+  items: T[],
+  batchSize: number,
+  spacingMs: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  for (let i = 0; i < items.length; i += batchSize) {
+    const slice = items.slice(i, i + batchSize);
+    await Promise.allSettled(slice.map(worker));
+    if (i + batchSize < items.length && spacingMs > 0) {
+      await delay(spacingMs);
+    }
+  }
+}
+
+export interface SourceSyncResult {
+  status: 'local_csv' | 'github_csv' | 'github_json' | 'error';
   assets?: AssetItem[];
   count?: number;
   error?: string;
 }
 
 /**
- * Step 1: Fetch and strictly validate the asset list from an allowlisted GitHub raw JSON URL.
+ * Step 1: Load the official asset list from local "/data/assets.csv" (synced with GitHub repo)
+ * or from a custom allowlisted GitHub Raw URL (.csv or .json).
  */
-export async function fetchAssetsFromGitHub(
-  rawUrl: string,
+export async function fetchOfficialAssetList(
+  customGitHubUrl: string,
   previousAssets: AssetItem[]
-): Promise<GitHubSyncResult> {
-  const checked = validateGitHubJsonUrl(rawUrl);
-  if (!checked.url) {
-    return { status: 'default' };
-  }
-  if (!checked.valid) {
-    return { status: 'error', error: checked.error ?? 'URL không hợp lệ.' };
+): Promise<SourceSyncResult> {
+  const trimmed = customGitHubUrl.trim();
+
+  // Case A: Custom allowlisted GitHub Raw URL (.csv or .json)
+  if (trimmed) {
+    const checked = validateGitHubJsonUrl(trimmed);
+    if (!checked.valid) {
+      return { status: 'error', error: checked.error ?? 'URL không hợp lệ.' };
+    }
+
+    try {
+      const separator = checked.url.includes('?') ? '&' : '?';
+      const response = await fetchWithTimeout(`${checked.url}${separator}t=${Date.now()}`, {
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        return { status: 'error', error: `HTTP ${response.status}` };
+      }
+
+      const rawText = await response.text();
+      if (rawText.length > MAX_PAYLOAD_BYTES) {
+        return { status: 'error', error: 'Tệp vượt quá giới hạn 512KB.' };
+      }
+
+      const looksLikeCsv =
+        /\.csv(\?|$)/i.test(checked.url) ||
+        rawText.trimStart().startsWith(',') ||
+        rawText.toLowerCase().includes('mã asset');
+
+      if (looksLikeCsv) {
+        const parsedCsv = parseOfficialAssetsCsv(rawText, previousAssets);
+        if (parsedCsv.length === 0) {
+          return { status: 'error', error: 'Tệp CSV rỗng hoặc sai cấu trúc cột Mã asset.' };
+        }
+        return { status: 'github_csv', assets: parsedCsv, count: parsedCsv.length };
+      }
+
+      const parsed: unknown = JSON.parse(rawText);
+      const list = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { assets?: unknown }).assets)
+          ? (parsed as { assets: unknown[] }).assets
+          : null;
+
+      if (!list || list.length === 0) {
+        return { status: 'error', error: 'Tệp JSON rỗng hoặc sai cấu trúc mảng.' };
+      }
+
+      const normalized = sanitizeAssetList(list, previousAssets);
+      if (normalized.length === 0) {
+        return { status: 'error', error: 'Không tìm thấy tài sản hợp lệ trong tệp JSON.' };
+      }
+
+      return { status: 'github_json', assets: normalized, count: normalized.length };
+    } catch (err) {
+      const message =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Hết thời gian chờ (8s)'
+          : err instanceof Error
+            ? err.message
+            : 'Không thể đọc tệp nguồn';
+      return { status: 'error', error: message };
+    }
   }
 
+  // Case B: Default official CSV bundled with repository ("/data/assets.csv")
   try {
-    const separator = checked.url.includes('?') ? '&' : '?';
-    const response = await fetchWithTimeout(`${checked.url}${separator}t=${Date.now()}`, {
-      cache: 'no-store',
-    });
+    const response = await fetchWithTimeout(DEFAULT_LOCAL_CSV_URL, { cache: 'no-cache' });
     if (!response.ok) {
-      return { status: 'error', error: `HTTP ${response.status}` };
+      return { status: 'error', error: `Không đọc được CSV chính thức (HTTP ${response.status})` };
     }
-
-    const rawText = await response.text();
-    if (rawText.length > MAX_JSON_BYTES) {
-      return { status: 'error', error: 'Tệp JSON vượt quá giới hạn 512KB.' };
+    const csvText = await response.text();
+    if (csvText.length > MAX_PAYLOAD_BYTES) {
+      return { status: 'error', error: 'Tệp CSV vượt quá giới hạn 512KB.' };
     }
-
-    const parsed: unknown = JSON.parse(rawText);
-    const list = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { assets?: unknown }).assets)
-        ? (parsed as { assets: unknown[] }).assets
-        : null;
-
-    if (!list || list.length === 0) {
-      return { status: 'error', error: 'Tệp JSON rỗng hoặc sai cấu trúc mảng.' };
+    const parsed = parseOfficialAssetsCsv(csvText, previousAssets);
+    if (parsed.length === 0) {
+      return { status: 'error', error: 'Tệp CSV chính thức không có bản ghi hợp lệ.' };
     }
-
-    const normalized = sanitizeAssetList(list, previousAssets);
-    if (normalized.length === 0) {
-      return { status: 'error', error: 'Không tìm thấy tài sản hợp lệ trong tệp JSON.' };
-    }
-
-    return { status: 'ok', assets: normalized, count: normalized.length };
+    return { status: 'local_csv', assets: parsed, count: parsed.length };
   } catch (err) {
-    const message = err instanceof Error && err.name === 'AbortError'
-      ? 'Hết thời gian chờ (8s)'
-      : err instanceof Error
-        ? err.message
-        : 'Không thể đọc tệp JSON';
-    return { status: 'error', error: message };
+    return {
+      status: 'error',
+      error: err instanceof Error ? err.message : 'Lỗi tải tệp CSV chính thức',
+    };
   }
 }
 
@@ -135,7 +195,7 @@ function parseBinanceKlines(raw: unknown): DailyCandle[] {
 
 /**
  * Step 2: Fetch live 24h market prices, spread, liquidity, and 60d daily OHLC candles
- * from Binance Spot public API and DexScreener in parallel.
+ * from Binance Spot free API (batched & gently throttled) and DexScreener on-chain.
  */
 export async function fetchLiveMarketData(
   currentAssets: AssetItem[]
@@ -152,13 +212,18 @@ export async function fetchLiveMarketData(
     )
   );
 
-  const onchainTargets = updated.filter((a) => !a.binanceSymbol && isValidEvmAddress(a.contractAddress));
+  const onchainTargets = updated.filter(
+    (a) => !a.binanceSymbol && isValidEvmAddress(a.contractAddress)
+  );
 
+  // 2a. Single batched Binance 24hr ticker call for all verified spot pairs
   const binanceTickerTask = async () => {
     if (binanceSymbols.length === 0) return;
     try {
       const encoded = encodeURIComponent(JSON.stringify(binanceSymbols));
-      const res = await fetchWithTimeout(`https://api.binance.com/api/v3/ticker/24hr?symbols=${encoded}`);
+      const res = await fetchWithTimeout(
+        `https://api.binance.com/api/v3/ticker/24hr?symbols=${encoded}`
+      );
       if (!res.ok) {
         warning = true;
         return;
@@ -208,8 +273,10 @@ export async function fetchLiveMarketData(
     }
   };
 
-  // Fetch daily candles (60d+ history) in parallel for State Vector V1.1 deep metrics
-  const klineTasks = binanceSymbols.map(async (symbol) => {
+  await binanceTickerTask();
+
+  // 2b. Gently throttled batches (4 symbols at a time, 150ms spacing) for 60d daily klines
+  await runInBatches(binanceSymbols, 4, 150, async (symbol) => {
     try {
       const res = await fetchWithTimeout(
         `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=1d&limit=${KLINES_LIMIT}`
@@ -225,11 +292,12 @@ export async function fetchLiveMarketData(
         });
       }
     } catch {
-      // Gracefully keep cached or shallow fallback (Q_state reflects depth)
+      // Keep cached or shallow fallback (Q_state accurately reflects depth)
     }
   });
 
-  const dexTasks = onchainTargets.map(async (target) => {
+  // 2c. Gently throttled batches (3 tokens at a time, 200ms spacing) for DexScreener EVM assets
+  await runInBatches(onchainTargets, 3, 200, async (target) => {
     if (!isValidEvmAddress(target.contractAddress)) return;
     try {
       const res = await fetchWithTimeout(
@@ -258,16 +326,16 @@ export async function fetchLiveMarketData(
         target.liquidity24h = formatLiquidityUsd(volH24);
       }
 
-      const safeLogo = getSafeImageUrl(typeof best.info?.imageUrl === 'string' ? best.info.imageUrl : null);
+      const safeLogo = getSafeImageUrl(
+        typeof best.info?.imageUrl === 'string' ? best.info.imageUrl : null
+      );
       if (safeLogo) target.logoUrl = safeLogo;
 
       liveCount += 1;
     } catch {
-      // On-chain fallback preserves last valid data
+      // Keep previous valid values
     }
   });
-
-  await Promise.allSettled([binanceTickerTask(), ...klineTasks, ...dexTasks]);
 
   return { assets: updated, warning, liveCount };
 }

@@ -287,6 +287,37 @@ export function sanitizeAssetList(rawList: unknown, previousList: AssetItem[] = 
       }
     }
 
+    const layer = typeof record.layer === 'string' ? sanitizePlainText(record.layer, 36) : prev?.layer;
+    const contractRaw =
+      typeof record.contractRaw === 'string' ? sanitizePlainText(record.contractRaw, 180) : prev?.contractRaw;
+    const devAddress =
+      typeof record.devAddress === 'string' ? sanitizePlainText(record.devAddress, 120) : prev?.devAddress ?? null;
+    const summary =
+      typeof record.summary === 'string' ? sanitizePlainText(record.summary, 650) : prev?.summary;
+    const megaLpRole =
+      typeof record.megaLpRole === 'string' ? sanitizePlainText(record.megaLpRole, 450) : prev?.megaLpRole;
+    const a2aRole =
+      typeof record.a2aRole === 'string' ? sanitizePlainText(record.a2aRole, 450) : prev?.a2aRole;
+    const r2rRole =
+      typeof record.r2rRole === 'string' ? sanitizePlainText(record.r2rRole, 450) : prev?.r2rRole;
+
+    let referenceUrls: string[] | undefined = prev?.referenceUrls;
+    if (Array.isArray(record.referenceUrls)) {
+      const safeUrls: string[] = [];
+      for (const u of record.referenceUrls.slice(0, 4)) {
+        if (typeof u !== 'string') continue;
+        try {
+          const parsed = new URL(u);
+          if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+            safeUrls.push(parsed.toString());
+          }
+        } catch {
+          // skip invalid
+        }
+      }
+      referenceUrls = safeUrls;
+    }
+
     result.push({
       id,
       symbol: rawSymbol,
@@ -304,6 +335,14 @@ export function sanitizeAssetList(rawList: unknown, previousList: AssetItem[] = 
       low24h,
       spreadPct,
       candles,
+      layer,
+      contractRaw,
+      devAddress,
+      summary,
+      referenceUrls,
+      megaLpRole,
+      a2aRole,
+      r2rRole,
     });
   }
 

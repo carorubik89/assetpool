@@ -83,7 +83,7 @@ export function AssetCard({ asset, marketSnapshot, isSelected, onSelect, onOpenD
             <p className="text-xs text-slate-500 truncate mt-0.5">
               <span>{asset.name}</span>
               <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
-              <span>{asset.category}</span>
+              <span>{asset.layer || asset.category}</span>
             </p>
           </div>
         </div>

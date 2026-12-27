@@ -164,6 +164,15 @@ export interface AssetItem {
   spreadPct?: number; // fractional e.g. 0.0004
   /** Optional daily OHLC candles (up to 65d) cached for State Vector V1.1 */
   candles?: DailyCandle[];
+  /** Official CSV architecture metadata (The Second Economy) */
+  layer?: string;
+  contractRaw?: string;
+  devAddress?: string | null;
+  summary?: string;
+  referenceUrls?: string[];
+  megaLpRole?: string;
+  a2aRole?: string;
+  r2rRole?: string;
 }
 
 export interface EnrichedAsset extends AssetItem {

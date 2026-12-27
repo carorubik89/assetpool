@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { ExternalLink, X } from 'lucide-react';
 import { EnrichedAsset, MarketSnapshot } from '../types/asset';
 import { formatChangePercent, formatPriceUsd } from '../utils/formatters';
 import { buildAssetNarrative } from '../utils/narrative';
@@ -239,8 +239,91 @@ export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetail
             </div>
           </div>
 
+          {(asset.summary || asset.megaLpRole || asset.a2aRole || asset.r2rRole || asset.contractRaw) && (
+            <div className="pt-5 border-t border-slate-100 space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Hồ sơ kiến trúc (The Second Economy)
+                </h3>
+                {asset.layer && (
+                  <span className="text-[11px] font-mono text-slate-500">{asset.layer}</span>
+                )}
+              </div>
+
+              {asset.summary && (
+                <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
+                  {asset.summary}
+                </p>
+              )}
+
+              {(asset.contractRaw || asset.devAddress) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] font-mono bg-slate-50 border border-slate-100 rounded-xl p-3">
+                  {asset.contractRaw && (
+                    <div className="min-w-0">
+                      <span className="text-slate-400 block font-sans font-medium mb-0.5">Địa chỉ hợp đồng</span>
+                      <span className="text-slate-800 break-all">{asset.contractRaw}</span>
+                    </div>
+                  )}
+                  {asset.devAddress && (
+                    <div className="min-w-0">
+                      <span className="text-slate-400 block font-sans font-medium mb-0.5">Địa chỉ nhà phát triển</span>
+                      <span className="text-slate-800 break-all">{asset.devAddress}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs leading-relaxed">
+                {asset.megaLpRole && (
+                  <div>
+                    <span className="font-semibold text-slate-800 block mb-1">Mega Liquidity Pool</span>
+                    <p className="text-slate-600">{asset.megaLpRole}</p>
+                  </div>
+                )}
+                {asset.a2aRole && (
+                  <div>
+                    <span className="font-semibold text-slate-800 block mb-1">A2A Economy</span>
+                    <p className="text-slate-600">{asset.a2aRole}</p>
+                  </div>
+                )}
+                {asset.r2rRole && (
+                  <div>
+                    <span className="font-semibold text-slate-800 block mb-1">R2R Economy</span>
+                    <p className="text-slate-600">{asset.r2rRole}</p>
+                  </div>
+                )}
+              </div>
+
+              {asset.referenceUrls && asset.referenceUrls.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-[11px]">
+                  <span className="text-slate-400 font-medium">Nguồn tham chiếu:</span>
+                  {asset.referenceUrls.map((url) => {
+                    let host = url;
+                    try {
+                      host = new URL(url).hostname.replace(/^www\./, '');
+                    } catch {
+                      // keep raw
+                    }
+                    return (
+                      <a
+                        key={url}
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-slate-700 hover:text-slate-900 underline underline-offset-2"
+                      >
+                        <span>{host}</span>
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           <p className="text-[11px] text-slate-500 pt-2 border-t border-slate-100 leading-relaxed">
-            Ghi chú: Áp dụng bộ công thức State Vector V1.1 (engineering defaults, chưa hiệu chỉnh thống kê). Turnover khác dòng vốn định hướng; dữ liệu suy luận chỉ nhằm mục đích theo dõi và không phải khuyến nghị giao dịch.
+            Ghi chú: Áp dụng bộ công thức State Vector V1.1 (engineering defaults, chưa hiệu chỉnh thống kê). Bảng tổng hợp tài sản chỉ nhằm đánh giá mức độ tương thích kiến trúc kỹ thuật và vận hành, không phải lời khuyên đầu tư tài chính.
           </p>
         </div>
       </div>

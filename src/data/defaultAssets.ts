@@ -1,14 +1,19 @@
 import { AssetCategory, AssetItem } from '../types/asset';
 
 export const ADMIN_EMAIL = 'caro.rubik89@gmail.com';
+export const DEFAULT_LOCAL_CSV_URL = '/data/assets.csv';
 export const DEFAULT_GITHUB_JSON_URL = '';
 export const STORAGE_KEYS = {
-  customJsonUrl: 'assetpool_github_json_url_v2',
-  assetsCache: 'assetpool_watchlist_cache_v5',
+  customJsonUrl: 'assetpool_github_source_url_v3',
+  assetsCache: 'assetpool_watchlist_cache_v6',
+  lastMarketSyncAt: 'assetpool_last_market_sync_v1',
   localVisits: 'assetpool_local_visits_v2',
   sessionVisited: 'assetpool_visited_session_v3',
 };
-export const REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+/** Fixed hourly schedule to protect Binance API free rate limits */
+export const REFRESH_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+/** Minimum cooldown between manual refreshes to prevent accidental spam */
+export const MANUAL_REFRESH_COOLDOWN_MS = 60 * 1000; // 60 seconds
 
 /**
  * Curated default watchlist covering Crypto, DeFi, and TradFi.

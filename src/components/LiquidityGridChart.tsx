@@ -14,10 +14,10 @@ interface LiquidityGridChartProps {
   onSelectAsset: (assetId: string) => void;
 }
 
-const MIN_SQUARE_PX = 20;
-const MAX_SQUARE_PX = 76;
-const PACK_GAP_PX = 6;
-const CLUSTER_STAGE_PX = 236;
+const MIN_SQUARE_PX = 14;
+const MAX_SQUARE_PX = 68;
+const PACK_GAP_PX = 4;
+const CLUSTER_STAGE_PX = 264;
 
 /**
  * Red (DOWN) · Gray (FLAT) · Green (UP) — aligned 1:1 with AssetCard status colors.
