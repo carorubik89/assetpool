@@ -1,0 +1,6 @@
+{
+  "name": "AssetPool",
+  "description": "Bảng theo dõi danh mục Crypto, DeFi và TradFi với biểu đồ lưới thanh khoản 3 cụm trực quan và kiến trúc bảo mật an toàn.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
