@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { AssetCategory, EnrichedAsset } from '../types/asset';
+import { AssetCategory, AssetTrend, EnrichedAsset } from '../types/asset';
+import { TREND_COLORS, resolveTrendColorHex } from '../constants/trendColors';
 import { GRID_CELLS, HALF_WORLD, cellToWorld, worldToCell } from '../components/CaroRubikGrid';
 
 export function clampNum(v: number, min: number, max: number): number {
@@ -16,21 +17,12 @@ export function hashString(input: string): number {
   return h >>> 0;
 }
 
-// Vivid luminous palette designed for translucent 0.4 glass orbs on deep void (#05080f)
-const COLOR_VIVID_RED = new THREE.Color('#ff2a5f');
-const COLOR_VIVID_SLATE = new THREE.Color('#8da4c2');
-const COLOR_VIVID_GREEN = new THREE.Color('#00f59b');
-const TEMP_COLOR = new THREE.Color();
-
+/**
+ * Delegates directly to the One Truth palette (src/constants/trendColors.ts)
+ * so Tab Trang chủ and Tab Hình học tối stay 100% synchronized.
+ */
 export function getVividChangeColorHex(change24h: number): string {
-  const safe = Number.isFinite(change24h) ? change24h : 0;
-  const t = clampNum(safe / 8, -1, 1);
-  if (t < 0) {
-    TEMP_COLOR.copy(COLOR_VIVID_RED).lerp(COLOR_VIVID_SLATE, 1 + t);
-  } else {
-    TEMP_COLOR.copy(COLOR_VIVID_SLATE).lerp(COLOR_VIVID_GREEN, t);
-  }
-  return `#${TEMP_COLOR.getHexString()}`;
+  return resolveTrendColorHex(change24h);
 }
 
 export interface CategoryAnchor {
@@ -129,7 +121,7 @@ export interface SphereNode {
 }
 
 const COLOR_HALO_AMBER = new THREE.Color('#ffaa00');
-const COLOR_HALO_ROSE = new THREE.Color('#ff2a5f');
+const COLOR_HALO_ROSE = new THREE.Color(TREND_COLORS[AssetTrend.DOWN].orbVividHex);
 const COLOR_HALO_CYAN = new THREE.Color('#00d4ff');
 
 /**

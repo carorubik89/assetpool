@@ -5,13 +5,19 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Box, ChevronDown, ChevronUp, Crosshair, Orbit, PanelRightOpen, RotateCcw, Search, Tag, Waypoints, X } from 'lucide-react';
-import { AssetCategory, EnrichedAsset } from '../types/asset';
+import { AssetCategory, AssetTrend, EnrichedAsset } from '../types/asset';
+import {
+  TREND_COLORS,
+  TREND_LEGEND_GRADIENT_CSS,
+  resolveTrendAccentHex,
+  resolveTrendTrailStartHex,
+} from '../constants/trendColors';
 import {
   ResolvedAssetTrajectory,
   ResolvedConstellationTrajectory,
   TrajectoryHistoryFile,
 } from '../types/trajectory';
-import { formatChangePercent, formatPriceUsd } from '../utils/formatters';
+import { formatChangePercent, formatPriceUsd, getAssetTrend } from '../utils/formatters';
 import { SphereNode, buildSphereNodes } from '../utils/geometryCoords';
 import {
   isWeeklySyncNeeded,
@@ -47,11 +53,11 @@ const DEFAULT_CAMERA_TARGET = new THREE.Vector3(0, 0, 0);
 
 const TEMP_TARGET_POS = new THREE.Vector3();
 const TEMP_CAM_POS = new THREE.Vector3();
-const TRAIL_START_COLOR = new THREE.Color('#7c3aed');
-const TRAIL_MID_COLOR = new THREE.Color('#22d3ee');
 const CONSTELLATION_START_COLOR = new THREE.Color('#f97316');
 const CONSTELLATION_MID_COLOR = new THREE.Color('#fbbf24');
 const CONSTELLATION_END_COLOR = new THREE.Color('#38bdf8');
+const TEMP_TRAIL_START = new THREE.Color();
+const TEMP_TRAIL_MID = new THREE.Color();
 const TEMP_TRAIL_COLOR = new THREE.Color();
 
 interface LabelSpriteProps {
@@ -351,6 +357,8 @@ function TrajectoryTrail3D({
     const tubularSegments = Math.min(180, Math.max(32, unique.length * 8));
     const geometry = new THREE.TubeGeometry(curve, tubularSegments, 0.125, 8, false);
 
+    TEMP_TRAIL_START.set(resolveTrendTrailStartHex(node.asset.change24h));
+    TEMP_TRAIL_MID.set(resolveTrendAccentHex(node.asset.change24h));
     const endColor = new THREE.Color(currentColorHex);
     const posAttr = geometry.getAttribute('position');
     const colors = new Float32Array(posAttr.count * 3);
@@ -360,9 +368,9 @@ function TrajectoryTrail3D({
       const segIdx = Math.floor(i / radialSegmentsPlusOne);
       const t = Math.min(1, segIdx / Math.max(1, tubularSegments));
       if (t < 0.5) {
-        TEMP_TRAIL_COLOR.copy(TRAIL_START_COLOR).lerp(TRAIL_MID_COLOR, t * 2);
+        TEMP_TRAIL_COLOR.copy(TEMP_TRAIL_START).lerp(TEMP_TRAIL_MID, t * 2);
       } else {
-        TEMP_TRAIL_COLOR.copy(TRAIL_MID_COLOR).lerp(endColor, (t - 0.5) * 2);
+        TEMP_TRAIL_COLOR.copy(TEMP_TRAIL_MID).lerp(endColor, (t - 0.5) * 2);
       }
       colors[i * 3] = TEMP_TRAIL_COLOR.r;
       colors[i * 3 + 1] = TEMP_TRAIL_COLOR.g;
@@ -371,7 +379,7 @@ function TrajectoryTrail3D({
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
     return { geometry, unique };
-  }, [worldPoints, currentColorHex]);
+  }, [worldPoints, currentColorHex, node.asset.change24h]);
 
   const beadGeometry = useMemo(() => new THREE.SphereGeometry(0.22, 10, 8), []);
 
@@ -475,7 +483,8 @@ function ConstellationTrail3D({
   reducedMotion: boolean;
 }) {
   const coreGroupRef = useRef<THREE.Group>(null);
-  const ringRef = useRef<THREE.Mesh>(null);
+  const outerCompassRef = useRef<THREE.Group>(null);
+  const tiltedGyroRef = useRef<THREE.Mesh>(null);
 
   const worldPoints = useMemo(() => {
     const pts = trajectory.points;
@@ -547,6 +556,33 @@ function ConstellationTrail3D({
 
   const beadGeometry = useMemo(() => new THREE.SphereGeometry(0.3, 10, 8), []);
 
+  const spreadWorldRadius = Math.max(
+    4.5,
+    Math.min(HALF_WORLD * 0.9, (latestPt.spreadRadius / GRID_CELLS) * WORLD_SIZE)
+  );
+
+  const compassTicksGeo = useMemo(() => {
+    const pts: number[] = [];
+    const tickCount = 24;
+    const innerR = spreadWorldRadius + 0.35;
+    const outerMajorR = spreadWorldRadius + 1.55;
+    const outerMinorR = spreadWorldRadius + 0.95;
+
+    for (let i = 0; i < tickCount; i += 1) {
+      const angle = (i / tickCount) * Math.PI * 2;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const outerR = i % 6 === 0 ? outerMajorR : outerMinorR;
+      pts.push(cos * innerR, 0, sin * innerR, cos * outerR, 0, sin * outerR);
+    }
+    // Diameter axis chord connecting the two orbiting satellite beacons across the centroid
+    pts.push(-spreadWorldRadius, 0, 0, spreadWorldRadius, 0, 0);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    return geo;
+  }, [spreadWorldRadius]);
+
   useEffect(() => {
     return () => {
       tubeData?.geometry.dispose();
@@ -557,8 +593,9 @@ function ConstellationTrail3D({
     return () => {
       categoryTetherGeo.dispose();
       beadGeometry.dispose();
+      compassTicksGeo.dispose();
     };
-  }, [categoryTetherGeo, beadGeometry]);
+  }, [categoryTetherGeo, beadGeometry, compassTicksGeo]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -566,15 +603,14 @@ function ConstellationTrail3D({
       const s = 1 + Math.sin(t * 2.4) * 0.08;
       coreGroupRef.current.scale.set(s, s, s);
     }
-    if (!reducedMotion && ringRef.current) {
-      ringRef.current.rotation.z = t * 0.25;
+    if (!reducedMotion && outerCompassRef.current) {
+      outerCompassRef.current.rotation.y = t * 0.32;
+    }
+    if (!reducedMotion && tiltedGyroRef.current) {
+      tiltedGyroRef.current.rotation.z = -t * 0.24;
     }
   });
 
-  const spreadWorldRadius = Math.max(
-    4,
-    Math.min(HALF_WORLD * 0.9, (latestPt.spreadRadius / GRID_CELLS) * WORLD_SIZE)
-  );
   const origin = tubeData?.unique[0] ?? null;
 
   return (
@@ -634,22 +670,84 @@ function ConstellationTrail3D({
         <meshBasicMaterial color="#fbbf24" side={THREE.DoubleSide} transparent opacity={0.8} />
       </mesh>
 
-      {/* Subtle dispersion ring (RMS spread radius) */}
-      <mesh
-        ref={ringRef}
-        position={[latestWorld.x, latestWorld.y, latestWorld.z]}
-        rotation={[Math.PI / 2, 0, 0]}
-        renderOrder={3}
-      >
-        <ringGeometry args={[spreadWorldRadius - 0.14, spreadWorldRadius, 64]} />
-        <meshBasicMaterial
-          color="#fbbf24"
-          side={THREE.DoubleSide}
-          transparent
-          opacity={0.18}
-          depthWrite={false}
-        />
-      </mesh>
+      {/* Bold Primary Equatorial Diameter Ring + Rotating Orbital Compass & Gyro */}
+      <group position={[latestWorld.x, latestWorld.y, latestWorld.z]}>
+        {/* Outer soft additive glow halo */}
+        <mesh rotation={[Math.PI / 2, 0, 0]} renderOrder={3}>
+          <ringGeometry args={[spreadWorldRadius - 0.72, spreadWorldRadius + 0.72, 96]} />
+          <meshBasicMaterial
+            color="#f59e0b"
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.24}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </mesh>
+
+        {/* Bold solid primary diameter ring */}
+        <mesh rotation={[Math.PI / 2, 0, 0]} renderOrder={5}>
+          <ringGeometry args={[spreadWorldRadius - 0.24, spreadWorldRadius + 0.24, 96]} />
+          <meshBasicMaterial
+            color="#fbbf24"
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.9}
+            depthWrite={false}
+          />
+        </mesh>
+
+        {/* Rotating orbital compass arcs + 24 radial ticks + opposite diameter beacons */}
+        <group ref={outerCompassRef}>
+          {[0, (Math.PI * 2) / 3, (Math.PI * 4) / 3].map((startAngle, idx) => (
+            <mesh
+              key={`arc-${idx}`}
+              rotation={[Math.PI / 2, 0, startAngle]}
+              renderOrder={5}
+            >
+              <ringGeometry
+                args={[spreadWorldRadius + 0.65, spreadWorldRadius + 1.05, 36, 1, 0, Math.PI * 0.42]}
+              />
+              <meshBasicMaterial
+                color="#fde047"
+                side={THREE.DoubleSide}
+                transparent
+                opacity={0.88}
+                depthWrite={false}
+              />
+            </mesh>
+          ))}
+
+          <lineSegments geometry={compassTicksGeo} renderOrder={5}>
+            <lineBasicMaterial color="#fcd34d" transparent opacity={0.78} depthWrite={false} />
+          </lineSegments>
+
+          <mesh position={[spreadWorldRadius, 0, 0]} renderOrder={6}>
+            <sphereGeometry args={[0.52, 14, 12]} />
+            <meshBasicMaterial color="#fef08a" />
+          </mesh>
+          <mesh position={[-spreadWorldRadius, 0, 0]} renderOrder={6}>
+            <sphereGeometry args={[0.52, 14, 12]} />
+            <meshBasicMaterial color="#38bdf8" />
+          </mesh>
+        </group>
+
+        {/* Subtle counter-rotating tilted gyroscopic inner ring for rich 3D depth */}
+        <mesh
+          ref={tiltedGyroRef}
+          rotation={[Math.PI / 2 - 0.32, 0.22, 0]}
+          renderOrder={4}
+        >
+          <ringGeometry args={[spreadWorldRadius * 0.86 - 0.14, spreadWorldRadius * 0.86 + 0.14, 84]} />
+          <meshBasicMaterial
+            color="#38bdf8"
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.44}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
 
       {/* Live Centroid Orb */}
       <group ref={coreGroupRef} position={[latestWorld.x, latestWorld.y, latestWorld.z]}>
@@ -707,7 +805,7 @@ function AllAssetTrails3D({
       if (!traj || traj.points.length < 2) continue;
 
       baseColor.set(node.colorHex);
-      startColor.copy(baseColor).multiplyScalar(0.28);
+      startColor.set(resolveTrendTrailStartHex(node.asset.change24h));
       const pts = traj.points;
       const denom = Math.max(1, pts.length - 1);
 
@@ -756,7 +854,7 @@ function AllAssetTrails3D({
       <lineBasicMaterial
         vertexColors
         transparent
-        opacity={selectedAssetId ? 0.18 : 0.44}
+        opacity={selectedAssetId ? 0.24 : 0.68}
         depthWrite={false}
       />
     </lineSegments>
@@ -1694,9 +1792,9 @@ export function DarkGeometryView({
               </div>
               <span
                 className={`font-mono text-xs font-semibold tabular-nums ${
-                  activeNode.asset.change24h > 0.05
+                  getAssetTrend(activeNode.asset.change24h) === AssetTrend.UP
                     ? 'text-emerald-400'
-                    : activeNode.asset.change24h < -0.05
+                    : getAssetTrend(activeNode.asset.change24h) === AssetTrend.DOWN
                     ? 'text-rose-400'
                     : 'text-slate-400'
                 }`}
@@ -1813,11 +1911,20 @@ export function DarkGeometryView({
       {/* Bottom-Left Compact Legend */}
       <div className="pointer-events-none hidden md:flex flex-col gap-1.5 absolute bottom-4 left-4 z-20 rounded-xl bg-[#070c16]/90 border border-slate-800 px-3 py-2 text-[10px] text-slate-400">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-[#ff2a5f]" />
-          <span>-8%</span>
-          <span className="h-[2px] w-10 bg-gradient-to-r from-[#ff2a5f] via-[#8da4c2] to-[#00f59b] rounded-full" />
-          <span className="h-2 w-2 rounded-full bg-[#00f59b]" />
-          <span>+8% (24H) · Trong suốt 0.4</span>
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: TREND_COLORS[AssetTrend.DOWN].orbVividHex }}
+          />
+          <span>Giảm</span>
+          <span
+            className="h-[3px] w-12 rounded-full"
+            style={{ background: TREND_LEGEND_GRADIENT_CSS }}
+          />
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: TREND_COLORS[AssetTrend.UP].orbVividHex }}
+          />
+          <span>Tăng (24H) · Trong suốt 0.4</span>
         </div>
         <div className="flex items-center gap-2.5 text-slate-400">
           <span>Trục X/Z: Nhóm & xu hướng</span>

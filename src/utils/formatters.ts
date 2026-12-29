@@ -1,17 +1,17 @@
 import { AssetItem, AssetTrend } from '../types/asset';
+import {
+  TREND_FLAT_THRESHOLD_PERCENT,
+  resolveTrendFromChange,
+} from '../constants/trendColors';
 
 /**
  * Threshold for classifying an asset as "unchanged" (flat) vs down/up.
- * Using ±0.05% naturally captures pegged/stable assets like USDC and FDUSD
- * as well as zero-change reference feeds like ANBT.
+ * Re-exported from the single One Truth color constants module.
  */
-export const FLAT_THRESHOLD_PERCENT = 0.05;
+export const FLAT_THRESHOLD_PERCENT = TREND_FLAT_THRESHOLD_PERCENT;
 
 export function getAssetTrend(change24h: number): AssetTrend {
-  if (!Number.isFinite(change24h)) return AssetTrend.FLAT;
-  if (change24h < -FLAT_THRESHOLD_PERCENT) return AssetTrend.DOWN;
-  if (change24h > FLAT_THRESHOLD_PERCENT) return AssetTrend.UP;
-  return AssetTrend.FLAT;
+  return resolveTrendFromChange(change24h);
 }
 
 export function formatPriceUsd(val: number): string {

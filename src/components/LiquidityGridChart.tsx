@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import { AssetItem, AssetTrend } from '../types/asset';
+import { TREND_COLORS, TREND_PALETTES } from '../constants/trendColors';
 import {
   formatChangePercent,
   formatPriceUsd,
@@ -19,15 +20,6 @@ const MAX_SQUARE_PX = 68;
 const PACK_GAP_PX = 4;
 const CLUSTER_STAGE_PX = 264;
 
-/**
- * Red (DOWN) · Gray (FLAT) · Green (UP) — aligned 1:1 with AssetCard status colors.
- */
-const CLUSTER_PALETTES: Record<AssetTrend, readonly [string, string, string, string]> = {
-  [AssetTrend.DOWN]: ['#7F1D1D', '#B91C1C', '#DC2626', '#EF4444'],
-  [AssetTrend.FLAT]: ['#334155', '#475569', '#64748B', '#94A3B8'],
-  [AssetTrend.UP]: ['#14532D', '#15803D', '#16A34A', '#22C55E'],
-};
-
 interface ClusterMeta {
   trend: AssetTrend;
   label: string;
@@ -40,26 +32,26 @@ interface ClusterMeta {
 const CLUSTER_CONFIGS: ClusterMeta[] = [
   {
     trend: AssetTrend.DOWN,
-    label: 'Giảm giá',
-    accentHex: '#DC2626',
-    calloutHex: '#F87171',
-    borderHex: '#FCA5A5',
+    label: TREND_COLORS[AssetTrend.DOWN].label,
+    accentHex: TREND_COLORS[AssetTrend.DOWN].accentHex,
+    calloutHex: TREND_COLORS[AssetTrend.DOWN].calloutHex,
+    borderHex: TREND_COLORS[AssetTrend.DOWN].borderHex,
     icon: ArrowDownRight,
   },
   {
     trend: AssetTrend.FLAT,
-    label: 'Giữ nguyên',
-    accentHex: '#64748B',
-    calloutHex: '#CBD5E1',
-    borderHex: '#E2E8F0',
+    label: TREND_COLORS[AssetTrend.FLAT].label,
+    accentHex: TREND_COLORS[AssetTrend.FLAT].accentHex,
+    calloutHex: TREND_COLORS[AssetTrend.FLAT].calloutHex,
+    borderHex: TREND_COLORS[AssetTrend.FLAT].borderHex,
     icon: Minus,
   },
   {
     trend: AssetTrend.UP,
-    label: 'Tăng giá',
-    accentHex: '#16A34A',
-    calloutHex: '#4ADE80',
-    borderHex: '#86EFAC',
+    label: TREND_COLORS[AssetTrend.UP].label,
+    accentHex: TREND_COLORS[AssetTrend.UP].accentHex,
+    calloutHex: TREND_COLORS[AssetTrend.UP].calloutHex,
+    borderHex: TREND_COLORS[AssetTrend.UP].borderHex,
     icon: ArrowUpRight,
   },
 ];
@@ -134,7 +126,7 @@ function packSatelliteCluster(
   const sorted = [...items].sort(
     (a, b) => b.liquidityUsd - a.liquidityUsd || a.symbol.localeCompare(b.symbol)
   );
-  const palette = CLUSTER_PALETTES[trend];
+  const palette = TREND_PALETTES[trend];
   const placed: PackedNode[] = [];
   const goldenAngle = 2.399963229728653; // ~137.5° for balanced orbital spread
 
