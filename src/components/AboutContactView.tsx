@@ -59,7 +59,7 @@ export function AboutContactView() {
           Giới thiệu AssetPool
         </h1>
         <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-          AssetPool là không gian lưu trữ và theo dõi danh mục tương thích với hệ sinh thái Agent-to-Agent Economy và Mega Liquidity Pool. Danh sách tài sản được quản lý tập trung qua tệp JSON trên GitHub, còn giá và thanh khoản 24H được đồng bộ trực tiếp từ Binance API công khai và dữ liệu on-chain.
+          AssetPool theo dõi danh mục tương thích với kiến trúc The Second Economy, bao gồm A2A, A2R, R2R Economy và Mega Liquidity Pool.
         </p>
         <div className="pt-4 border-t border-slate-100 flex items-start gap-3 text-xs sm:text-sm text-slate-600">
           <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />

@@ -41,3 +41,45 @@ export interface ResolvedAssetTrajectory {
   trendLabel: string;
   trendTone: 'up' | 'down' | 'flat' | 'volatile';
 }
+
+export interface ConstellationTrajectoryPoint {
+  t: number;
+  col: number;
+  layer: number;
+  row: number;
+  avgPs: number;
+  avgKappa: number;
+  avgHamiltonian: number;
+  avgFAsset: number;
+  avgMDir: number;
+  avgSv: number;
+  totalLiquidityUsd: number;
+  /** RMS 3D distance (in grid cells) of assets around the weekly centroid */
+  spreadRadius: number;
+  contributingCount: number;
+  pctUp: number;
+}
+
+export interface ResolvedConstellationTrajectory {
+  points: ConstellationTrajectoryPoint[];
+  deltaX: number;
+  deltaY: number;
+  deltaZ: number;
+  deltaPs: number;
+  deltaSpread: number;
+  totalDistance: number;
+  recentDeltaY: number;
+  recentDeltaPs: number;
+  recentDeltaSpread: number;
+  recentWeeksCount: number;
+  minY: number;
+  maxY: number;
+  avgY: number;
+  yPercentilePct: number;
+  zoneLabel: string;
+  trendLabel: string;
+  trendTone: 'up' | 'down' | 'flat' | 'volatile';
+  cohesionLabel: string;
+  synthesisSentence: string;
+}
+

@@ -1,0 +1,464 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Orbit,
+  PanelRightClose,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import { AssetCategory } from '../types/asset';
+import { ResolvedConstellationTrajectory } from '../types/trajectory';
+import { SphereNode } from '../utils/geometryCoords';
+import { copyToClipboard, formatChangePercent } from '../utils/formatters';
+
+export interface ConstellationPanelProps {
+  nodes: SphereNode[];
+  trajectory: ResolvedConstellationTrajectory;
+  isSyncingWeekly: boolean;
+  onCollapse: () => void;
+  onClose: () => void;
+  onSelectAsset: (assetId: string) => void;
+  onRefreshWeekly: () => void;
+}
+
+function formatWeekDate(ts: number): string {
+  const d = new Date(ts);
+  if (!Number.isFinite(d.getTime())) return '—';
+  return d.toLocaleDateString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: '2-digit',
+    timeZone: 'UTC',
+  });
+}
+
+function signed(val: number, digits = 0): string {
+  const prefix = val > 0 ? '+' : '';
+  return `${prefix}${val.toFixed(digits)}`;
+}
+
+const CATEGORY_ORDER: AssetCategory[] = [
+  AssetCategory.CRYPTO,
+  AssetCategory.DEFI,
+  AssetCategory.TRADFI,
+];
+
+export function ConstellationPanel({
+  nodes,
+  trajectory,
+  isSyncingWeekly,
+  onCollapse,
+  onClose,
+  onSelectAsset,
+  onRefreshWeekly,
+}: ConstellationPanelProps) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCollapse();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCollapse]);
+
+  const latest = trajectory.points[trajectory.points.length - 1];
+
+  const categoryCenters = useMemo(() => {
+    return CATEGORY_ORDER.map((cat) => {
+      const list = nodes.filter((n) => n.asset.category === cat);
+      if (list.length === 0) return null;
+      const n = list.length;
+      const avgX = Math.round(list.reduce((s, x) => s + x.col, 0) / n);
+      const avgY = Math.round(list.reduce((s, x) => s + x.layer, 0) / n);
+      const avgZ = Math.round(list.reduce((s, x) => s + x.row, 0) / n);
+      const avgPs = list.reduce((s, x) => s + x.asset.sv.ps, 0) / n;
+      return { category: cat, count: n, avgX, avgY, avgZ, avgPs };
+    }).filter((item): item is NonNullable<typeof item> => item !== null);
+  }, [nodes]);
+
+  const { leaders, laggards } = useMemo(() => {
+    const sorted = [...nodes].sort((a, b) => b.asset.sv.ps - a.asset.sv.ps);
+    return {
+      leaders: sorted.slice(0, 3),
+      laggards: sorted.slice(-3).reverse(),
+    };
+  }, [nodes]);
+
+  const avgPctInRange =
+    trajectory.maxY > trajectory.minY
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            ((trajectory.avgY - trajectory.minY) / (trajectory.maxY - trajectory.minY)) * 100
+          )
+        )
+      : 50;
+
+  const toneTextClass = (tone: ResolvedConstellationTrajectory['trendTone']) =>
+    tone === 'up'
+      ? 'text-emerald-400'
+      : tone === 'down'
+      ? 'text-rose-400'
+      : tone === 'volatile'
+      ? 'text-amber-300'
+      : 'text-slate-300';
+
+  const recentPoints = [...trajectory.points].reverse().slice(0, 10);
+
+  const handleCopyReport = async () => {
+    const catLines = categoryCenters
+      .map(
+        (c) =>
+          `  - ${c.category} (${c.count} mã): Tâm [${c.avgX}, ${c.avgY}, ${c.avgZ}] | PS TB: ${c.avgPs.toFixed(1)}`
+      )
+      .join('\n');
+
+    const leaderLines = leaders
+      .map(
+        (n) =>
+          `  - ${n.asset.symbol}: PS ${n.asset.sv.ps.toFixed(1)} | Ô [${n.col},${n.layer},${n.row}] | ${formatChangePercent(n.asset.change24h)}`
+      )
+      .join('\n');
+
+    const laggardLines = laggards
+      .map(
+        (n) =>
+          `  - ${n.asset.symbol}: PS ${n.asset.sv.ps.toFixed(1)} | Ô [${n.col},${n.layer},${n.row}] | ${formatChangePercent(n.asset.change24h)}`
+      )
+      .join('\n');
+
+    const logLines = [...trajectory.points]
+      .reverse()
+      .slice(0, 16)
+      .map(
+        (pt) =>
+          `  - ${formatWeekDate(pt.t)} (${pt.contributingCount} mã) | Tâm [${pt.col},${pt.layer},${pt.row}] | PS TB: ${pt.avgPs.toFixed(1)} | R: ${pt.spreadRadius.toFixed(1)} | κ: ${pt.avgKappa.toFixed(2)}`
+      )
+      .join('\n');
+
+    const report = [
+      `=== PHÂN TÍCH QUỸ ĐẠO CHÙM SAO 3D (${nodes.length} TINH CẦU) ===`,
+      `Tâm hiện tại (khối Rubik 256³): Ô [X=${latest.col}, Y=${latest.layer}, Z=${latest.row}]`,
+      `Xu hướng chung: ${trajectory.trendLabel}`,
+      `Độ tụ không gian: ${trajectory.cohesionLabel} (Bán kính phân tán R=${latest.spreadRadius.toFixed(1)} ô)`,
+      ``,
+      `1. TỔNG HỢP VỊ TRÍ & HÀNH LANG LỊCH SỬ`,
+      `- ${trajectory.synthesisSentence}`,
+      `- Hành lang tầng Y: ${trajectory.minY} → ${trajectory.maxY} (TB: ${trajectory.avgY.toFixed(0)}, vị thế hiện tại: ${trajectory.yPercentilePct.toFixed(0)}%)`,
+      `- Biến thiên toàn kỳ (${trajectory.points.length} tuần): ΔX=${signed(trajectory.deltaX)}, ΔY=${signed(trajectory.deltaY)}, ΔZ=${signed(trajectory.deltaZ)}, ΔPS=${signed(trajectory.deltaPs, 1)}, ΔR=${signed(trajectory.deltaSpread, 1)} ô`,
+      `- Quãng đường dịch chuyển tích lũy: ${trajectory.totalDistance.toFixed(1)} ô`,
+      ``,
+      `2. CHỈ SỐ VĨ MÔ TRUNG BÌNH CHÙM SAO`,
+      `- PS TB: ${latest.avgPs.toFixed(1)} | κ TB: ${latest.avgKappa.toFixed(3)} | ℋ TB: ${latest.avgHamiltonian.toFixed(3)} | S_v TB: ${latest.avgSv.toFixed(3)}`,
+      `- Dòng vốn F_mkt: ${signed(latest.avgFAsset, 3)} | Động lượng M_dir TB: ${signed(latest.avgMDir, 3)} | Tỉ lệ tăng: ${latest.pctUp.toFixed(0)}%`,
+      ``,
+      `3. TÂM CÁC PHÂN CỤM`,
+      catLines,
+      ``,
+      `4. NHÓM DẪN DẮT (TOP 3 PS)`,
+      leaderLines,
+      ``,
+      `5. NHÓM TỤT LẠI (BOT 3 PS)`,
+      laggardLines,
+      ``,
+      `6. NHẬT KÝ TÂM CHÙM SAO (NẾN TUẦN 1W)`,
+      logLines,
+      ``,
+      `Câu hỏi gợi ý cho AI: Dựa vào quỹ đạo dịch chuyển tâm chùm sao, mức độ hội tụ/phân hóa (R), và tương quan giữa 3 cụm Crypto/DeFi/TradFi, thị trường đang ở pha nào của chu kỳ? Nhóm nào đang kéo tâm chùm sao lên hoặc xuống?`,
+    ].join('\n');
+
+    const ok = await copyToClipboard(report);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    }
+  };
+
+  return (
+    <aside
+      aria-label="Bảng thông tin quỹ đạo chùm sao"
+      className="absolute top-4 right-4 bottom-4 z-30 w-[calc(100%-2rem)] sm:w-[356px] rounded-2xl bg-[#070c16]/96 border border-amber-400/35 text-slate-100 flex flex-col overflow-hidden shadow-2xl"
+    >
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-slate-800 flex items-start justify-between gap-2 shrink-0">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Orbit className="w-4 h-4 text-amber-300 shrink-0" />
+            <h3 className="text-sm font-bold tracking-tight text-slate-50 truncate">
+              Quỹ đạo chùm sao
+            </h3>
+          </div>
+          <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+            {nodes.length} tinh cầu · Tâm [{latest.col}, {latest.layer}, {latest.row}]
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleCopyReport()}
+            title="Sao chép toàn bộ báo cáo chùm sao để hỏi AI"
+            aria-label="Sao chép báo cáo quỹ đạo chùm sao"
+            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+              copied
+                ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                : 'bg-slate-800/80 border-slate-700/80 text-slate-200 hover:bg-slate-700'
+            }`}
+          >
+            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onCollapse}
+            title="Tạm đóng bảng để xem toàn cảnh quỹ đạo 3D"
+            aria-label="Tạm đóng bảng quỹ đạo chùm sao"
+            className="px-2 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+          >
+            <PanelRightClose className="w-3.5 h-3.5 text-amber-300" />
+            <span>Tạm đóng</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tắt quỹ đạo chùm sao"
+            title="Tắt quỹ đạo chùm sao"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4 text-xs">
+        {/* Main Synthesis Card */}
+        <section className="rounded-xl bg-[#0c1424] border border-amber-400/25 p-3 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] uppercase tracking-wider text-amber-300/90 font-semibold">
+                Tâm chùm sao đang đi đâu?
+              </span>
+              <p className={`text-xs font-semibold mt-0.5 ${toneTextClass(trajectory.trendTone)}`}>
+                {trajectory.trendLabel}
+              </p>
+            </div>
+            <span className="shrink-0 font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300">
+              {trajectory.points.length}T
+            </span>
+          </div>
+
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            {trajectory.synthesisSentence}
+          </p>
+
+          {/* Y-Axis Corridor Bar */}
+          <div className="space-y-1 pt-1">
+            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400">
+              <span>Đáy Y: {trajectory.minY}</span>
+              <span className="text-amber-300">{trajectory.zoneLabel}</span>
+              <span>Đỉnh Y: {trajectory.maxY}</span>
+            </div>
+            <div className="relative h-2 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="absolute inset-y-0 left-0 bg-gradient-to-r from-rose-500/70 via-amber-400/80 to-emerald-400/85"
+                style={{ width: `${Math.max(4, trajectory.yPercentilePct)}%` }}
+              />
+              <div
+                title={`Trung bình lịch sử Y = ${trajectory.avgY.toFixed(0)}`}
+                className="absolute top-0 bottom-0 w-[2px] bg-slate-200/85"
+                style={{ left: `${avgPctInRange}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500">
+              <span>TB lịch sử: {trajectory.avgY.toFixed(0)}</span>
+              <span>Vị thế: {trajectory.yPercentilePct.toFixed(0)}%</span>
+            </div>
+          </div>
+
+          {/* Delta Strip */}
+          <div className="grid grid-cols-5 gap-1.5 pt-1.5 border-t border-slate-800/90 font-mono text-[10px] tabular-nums text-center">
+            <div className="rounded-lg bg-slate-900/80 py-1 px-1">
+              <span className="block text-[9px] text-slate-500">ΔX</span>
+              <span className="text-slate-200">{signed(trajectory.deltaX)}</span>
+            </div>
+            <div className="rounded-lg bg-slate-900/80 py-1 px-1">
+              <span className="block text-[9px] text-slate-500">ΔY</span>
+              <span className={trajectory.deltaY >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                {signed(trajectory.deltaY)}
+              </span>
+            </div>
+            <div className="rounded-lg bg-slate-900/80 py-1 px-1">
+              <span className="block text-[9px] text-slate-500">ΔZ</span>
+              <span className="text-slate-200">{signed(trajectory.deltaZ)}</span>
+            </div>
+            <div className="rounded-lg bg-slate-900/80 py-1 px-1">
+              <span className="block text-[9px] text-slate-500">ΔPS</span>
+              <span className={trajectory.deltaPs >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                {signed(trajectory.deltaPs, 1)}
+              </span>
+            </div>
+            <div className="rounded-lg bg-slate-900/80 py-1 px-1">
+              <span className="block text-[9px] text-slate-500">ΔR</span>
+              <span className="text-amber-300">{signed(trajectory.deltaSpread, 1)}</span>
+            </div>
+          </div>
+        </section>
+
+        {/* Average Metrics & Dispersion */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Chỉ số trung bình & Độ tụ
+            </h4>
+            <span className="text-[10px] font-mono text-amber-300">{trajectory.cohesionLabel}</span>
+          </div>
+          <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
+            <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
+              <span className="block text-[9px] uppercase text-slate-500">PS TB</span>
+              <span className="text-xs font-semibold text-slate-100">{latest.avgPs.toFixed(1)}</span>
+            </div>
+            <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
+              <span className="block text-[9px] uppercase text-slate-500">Bán kính R</span>
+              <span className="text-xs font-semibold text-amber-300">{latest.spreadRadius.toFixed(1)}</span>
+            </div>
+            <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
+              <span className="block text-[9px] uppercase text-slate-500">κ / ℋ TB</span>
+              <span className="text-[11px] font-semibold text-slate-200">
+                {latest.avgKappa.toFixed(2)} / {latest.avgHamiltonian.toFixed(2)}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
+              <span className="block text-[9px] uppercase text-slate-500">F_mkt</span>
+              <span className={latest.avgFAsset >= 0 ? 'text-xs font-semibold text-emerald-400' : 'text-xs font-semibold text-rose-400'}>
+                {signed(latest.avgFAsset, 2)}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
+              <span className="block text-[9px] uppercase text-slate-500">M_dir TB</span>
+              <span className={latest.avgMDir >= 0 ? 'text-xs font-semibold text-emerald-400' : 'text-xs font-semibold text-rose-400'}>
+                {signed(latest.avgMDir, 2)}
+              </span>
+            </div>
+            <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
+              <span className="block text-[9px] uppercase text-slate-500">Tỷ lệ tăng</span>
+              <span className="text-xs font-semibold text-slate-100">{latest.pctUp.toFixed(0)}%</span>
+            </div>
+          </div>
+        </section>
+
+        {/* Sub-Cluster Centers */}
+        <section className="space-y-2">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Tâm các phân cụm hiện tại
+          </h4>
+          <div className="space-y-1.5">
+            {categoryCenters.map((c) => (
+              <div
+                key={c.category}
+                className="flex items-center justify-between rounded-lg bg-[#0b1320] border border-slate-800 px-3 py-2 font-mono text-[11px] tabular-nums"
+              >
+                <div>
+                  <span className="font-sans font-semibold text-slate-100">{c.category}</span>
+                  <span className="ml-1.5 text-[10px] text-slate-500">({c.count})</span>
+                </div>
+                <div className="text-slate-300">
+                  [{c.avgX},{c.avgY},{c.avgZ}]
+                  <span className="ml-2 text-amber-300">PS {c.avgPs.toFixed(1)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Leaders & Laggards */}
+        <section className="grid grid-cols-2 gap-2">
+          <div className="space-y-1.5">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+              Dẫn dắt (PS)
+            </h4>
+            {leaders.map((n) => (
+              <button
+                key={n.asset.id}
+                type="button"
+                onClick={() => onSelectAsset(n.asset.id)}
+                className="w-full text-left rounded-lg bg-[#0b1320] hover:bg-slate-800/90 border border-slate-800 px-2.5 py-1.5 font-mono text-[11px] flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <span className="font-sans font-semibold text-slate-100">{n.asset.symbol}</span>
+                <span className="text-emerald-400 tabular-nums">{n.asset.sv.ps.toFixed(1)}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-1.5">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wider text-rose-400">
+              Tụt lại (PS)
+            </h4>
+            {laggards.map((n) => (
+              <button
+                key={n.asset.id}
+                type="button"
+                onClick={() => onSelectAsset(n.asset.id)}
+                className="w-full text-left rounded-lg bg-[#0b1320] hover:bg-slate-800/90 border border-slate-800 px-2.5 py-1.5 font-mono text-[11px] flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <span className="font-sans font-semibold text-slate-100">{n.asset.symbol}</span>
+                <span className="text-rose-400 tabular-nums">{n.asset.sv.ps.toFixed(1)}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Weekly Centroid Log */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Nhật ký tâm tuần (1w)
+            </h4>
+            <button
+              type="button"
+              onClick={onRefreshWeekly}
+              disabled={isSyncingWeekly}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-[10px] text-slate-200 cursor-pointer"
+            >
+              <RefreshCw className={`w-3 h-3 ${isSyncingWeekly ? 'animate-spin' : ''}`} />
+              <span>Lấy 1w</span>
+            </button>
+          </div>
+          <div className="rounded-lg bg-[#0b1320] border border-slate-800 overflow-hidden">
+            <table className="w-full text-[10px] font-mono tabular-nums">
+              <thead className="bg-slate-900/90 text-slate-500 border-b border-slate-800">
+                <tr>
+                  <th className="py-1.5 px-2 text-left font-medium">Tuần</th>
+                  <th className="py-1.5 px-1.5 text-center font-medium">Tâm [X,Y,Z]</th>
+                  <th className="py-1.5 px-1.5 text-right font-medium">PS</th>
+                  <th className="py-1.5 px-2 text-right font-medium">R</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {recentPoints.map((pt, idx) => (
+                  <tr
+                    key={`${pt.t}-${idx}`}
+                    className={idx === 0 ? 'bg-amber-400/10 text-amber-100' : 'text-slate-300'}
+                  >
+                    <td className="py-1.5 px-2 whitespace-nowrap">{formatWeekDate(pt.t)}</td>
+                    <td className="py-1.5 px-1.5 text-center whitespace-nowrap">
+                      [{pt.col},{pt.layer},{pt.row}]
+                    </td>
+                    <td className="py-1.5 px-1.5 text-right">{pt.avgPs.toFixed(1)}</td>
+                    <td className="py-1.5 px-2 text-right text-amber-300">
+                      {pt.spreadRadius.toFixed(1)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </aside>
+  );
+}

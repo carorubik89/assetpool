@@ -4,15 +4,20 @@ import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Box, ChevronDown, ChevronUp, Crosshair, PanelRightOpen, RotateCcw, Tag, X } from 'lucide-react';
+import { Box, ChevronDown, ChevronUp, Crosshair, Orbit, PanelRightOpen, RotateCcw, Search, Tag, Waypoints, X } from 'lucide-react';
 import { AssetCategory, EnrichedAsset } from '../types/asset';
-import { ResolvedAssetTrajectory, TrajectoryHistoryFile } from '../types/trajectory';
+import {
+  ResolvedAssetTrajectory,
+  ResolvedConstellationTrajectory,
+  TrajectoryHistoryFile,
+} from '../types/trajectory';
 import { formatChangePercent, formatPriceUsd } from '../utils/formatters';
 import { SphereNode, buildSphereNodes } from '../utils/geometryCoords';
 import {
   isWeeklySyncNeeded,
   loadLocalTrajectoryHistory,
   resolveAssetTrajectory,
+  resolveConstellationTrajectory,
   saveLocalTrajectoryHistory,
   syncWeeklyTrajectoryFromBinance,
 } from '../services/trajectoryService';
@@ -21,8 +26,10 @@ import {
   CubeSubdivision,
   GRID_CELLS,
   HALF_WORLD,
+  WORLD_SIZE,
   cellToWorld,
 } from './CaroRubikGrid';
+import { ConstellationPanel } from './ConstellationPanel';
 import { NeighborCorrelation, TrajectoryPanel } from './TrajectoryPanel';
 
 export interface DarkGeometryViewProps {
@@ -42,6 +49,9 @@ const TEMP_TARGET_POS = new THREE.Vector3();
 const TEMP_CAM_POS = new THREE.Vector3();
 const TRAIL_START_COLOR = new THREE.Color('#7c3aed');
 const TRAIL_MID_COLOR = new THREE.Color('#22d3ee');
+const CONSTELLATION_START_COLOR = new THREE.Color('#f97316');
+const CONSTELLATION_MID_COLOR = new THREE.Color('#fbbf24');
+const CONSTELLATION_END_COLOR = new THREE.Color('#38bdf8');
 const TEMP_TRAIL_COLOR = new THREE.Color();
 
 interface LabelSpriteProps {
@@ -310,17 +320,22 @@ function AxisProjectionRays({ node }: { node: SphereNode }) {
 
 /** Smooth 3D weekly trajectory tube + milestone beads inside the 256³ Rubik cube */
 function TrajectoryTrail3D({
+  node,
   trajectory,
   currentColorHex,
 }: {
+  node: SphereNode;
   trajectory: ResolvedAssetTrajectory;
   currentColorHex: string;
 }) {
   const worldPoints = useMemo(() => {
-    return trajectory.points.map(
-      (pt) => new THREE.Vector3(cellToWorld(pt.col), cellToWorld(pt.layer), cellToWorld(pt.row))
+    const pts = trajectory.points;
+    return pts.map((pt, idx) =>
+      idx === pts.length - 1
+        ? new THREE.Vector3(node.x, node.y, node.z)
+        : new THREE.Vector3(cellToWorld(pt.col), cellToWorld(pt.layer), cellToWorld(pt.row))
     );
-  }, [trajectory.points]);
+  }, [trajectory.points, node.x, node.y, node.z]);
 
   const tubeData = useMemo(() => {
     if (worldPoints.length < 2) return null;
@@ -334,7 +349,7 @@ function TrajectoryTrail3D({
 
     const curve = new THREE.CatmullRomCurve3(unique, false, 'catmullrom', 0.32);
     const tubularSegments = Math.min(180, Math.max(32, unique.length * 8));
-    const geometry = new THREE.TubeGeometry(curve, tubularSegments, 0.25, 8, false);
+    const geometry = new THREE.TubeGeometry(curve, tubularSegments, 0.125, 8, false);
 
     const endColor = new THREE.Color(currentColorHex);
     const posAttr = geometry.getAttribute('position');
@@ -358,7 +373,7 @@ function TrajectoryTrail3D({
     return { geometry, unique };
   }, [worldPoints, currentColorHex]);
 
-  const beadGeometry = useMemo(() => new THREE.SphereGeometry(0.42, 12, 10), []);
+  const beadGeometry = useMemo(() => new THREE.SphereGeometry(0.22, 10, 8), []);
 
   useEffect(() => {
     return () => {
@@ -378,7 +393,7 @@ function TrajectoryTrail3D({
 
   return (
     <group name="asset_trajectory_3d_weekly">
-      <mesh geometry={tubeData.geometry}>
+      <mesh geometry={tubeData.geometry} renderOrder={6}>
         <meshBasicMaterial vertexColors transparent opacity={0.95} depthWrite={false} />
       </mesh>
 
@@ -449,12 +464,312 @@ function NeighborCorrelationBeams({
   );
 }
 
+/** 3D aggregate constellation centroid ribbon + pulsing golden orb + category sub-center tethers */
+function ConstellationTrail3D({
+  trajectory,
+  nodes,
+  reducedMotion,
+}: {
+  trajectory: ResolvedConstellationTrajectory;
+  nodes: SphereNode[];
+  reducedMotion: boolean;
+}) {
+  const coreGroupRef = useRef<THREE.Group>(null);
+  const ringRef = useRef<THREE.Mesh>(null);
+
+  const worldPoints = useMemo(() => {
+    const pts = trajectory.points;
+    const liveX = nodes.length > 0 ? nodes.reduce((s, n) => s + n.x, 0) / nodes.length : 0;
+    const liveY = nodes.length > 0 ? nodes.reduce((s, n) => s + n.y, 0) / nodes.length : 0;
+    const liveZ = nodes.length > 0 ? nodes.reduce((s, n) => s + n.z, 0) / nodes.length : 0;
+    return pts.map((pt, idx) =>
+      idx === pts.length - 1
+        ? new THREE.Vector3(liveX, liveY, liveZ)
+        : new THREE.Vector3(cellToWorld(pt.col), cellToWorld(pt.layer), cellToWorld(pt.row))
+    );
+  }, [trajectory.points, nodes]);
+
+  const latestPt = trajectory.points[trajectory.points.length - 1];
+  const latestWorld = worldPoints[worldPoints.length - 1] ?? new THREE.Vector3(0, 0, 0);
+
+  const tubeData = useMemo(() => {
+    if (worldPoints.length < 2) return null;
+    const unique: THREE.Vector3[] = [worldPoints[0]];
+    for (let i = 1; i < worldPoints.length; i += 1) {
+      if (worldPoints[i].distanceToSquared(unique[unique.length - 1]) > 0.01) {
+        unique.push(worldPoints[i]);
+      }
+    }
+    if (unique.length < 2) return null;
+
+    const curve = new THREE.CatmullRomCurve3(unique, false, 'catmullrom', 0.35);
+    const tubularSegments = Math.min(200, Math.max(36, unique.length * 8));
+    const geometry = new THREE.TubeGeometry(curve, tubularSegments, 0.21, 10, false);
+
+    const posAttr = geometry.getAttribute('position');
+    const colors = new Float32Array(posAttr.count * 3);
+    const radialSegmentsPlusOne = 11;
+
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const segIdx = Math.floor(i / radialSegmentsPlusOne);
+      const t = Math.min(1, segIdx / Math.max(1, tubularSegments));
+      if (t < 0.5) {
+        TEMP_TRAIL_COLOR.copy(CONSTELLATION_START_COLOR).lerp(CONSTELLATION_MID_COLOR, t * 2);
+      } else {
+        TEMP_TRAIL_COLOR.copy(CONSTELLATION_MID_COLOR).lerp(CONSTELLATION_END_COLOR, (t - 0.5) * 2);
+      }
+      colors[i * 3] = TEMP_TRAIL_COLOR.r;
+      colors[i * 3 + 1] = TEMP_TRAIL_COLOR.g;
+      colors[i * 3 + 2] = TEMP_TRAIL_COLOR.b;
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return { geometry, unique };
+  }, [worldPoints]);
+
+  const categoryTetherGeo = useMemo(() => {
+    const pts: number[] = [];
+    const cats: AssetCategory[] = [AssetCategory.CRYPTO, AssetCategory.DEFI, AssetCategory.TRADFI];
+    for (const cat of cats) {
+      const list = nodes.filter((n) => n.asset.category === cat);
+      if (list.length === 0) continue;
+      const cx = list.reduce((s, n) => s + n.x, 0) / list.length;
+      const cy = list.reduce((s, n) => s + n.y, 0) / list.length;
+      const cz = list.reduce((s, n) => s + n.z, 0) / list.length;
+      pts.push(latestWorld.x, latestWorld.y, latestWorld.z, cx, cy, cz);
+    }
+    // Orthogonal drop line to bottom floor plane
+    pts.push(latestWorld.x, latestWorld.y, latestWorld.z, latestWorld.x, -HALF_WORLD, latestWorld.z);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    return geo;
+  }, [nodes, latestWorld.x, latestWorld.y, latestWorld.z]);
+
+  const beadGeometry = useMemo(() => new THREE.SphereGeometry(0.3, 10, 8), []);
+
+  useEffect(() => {
+    return () => {
+      tubeData?.geometry.dispose();
+    };
+  }, [tubeData]);
+
+  useEffect(() => {
+    return () => {
+      categoryTetherGeo.dispose();
+      beadGeometry.dispose();
+    };
+  }, [categoryTetherGeo, beadGeometry]);
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    if (!reducedMotion && coreGroupRef.current) {
+      const s = 1 + Math.sin(t * 2.4) * 0.08;
+      coreGroupRef.current.scale.set(s, s, s);
+    }
+    if (!reducedMotion && ringRef.current) {
+      ringRef.current.rotation.z = t * 0.25;
+    }
+  });
+
+  const spreadWorldRadius = Math.max(
+    4,
+    Math.min(HALF_WORLD * 0.9, (latestPt.spreadRadius / GRID_CELLS) * WORLD_SIZE)
+  );
+  const origin = tubeData?.unique[0] ?? null;
+
+  return (
+    <group name="constellation_trajectory_3d">
+      {/* Aggregate Centroid Tube */}
+      {tubeData && (
+        <>
+          <mesh geometry={tubeData.geometry} renderOrder={6}>
+            <meshBasicMaterial vertexColors transparent opacity={0.96} depthWrite={false} />
+          </mesh>
+          {tubeData.unique.slice(0, -1).map((pt, idx) => {
+            const progress = idx / Math.max(1, tubeData.unique.length - 1);
+            const scale = idx === 0 ? 1.5 : 0.65 + progress * 0.45;
+            return (
+              <mesh
+                key={`cwp-${idx}`}
+                geometry={beadGeometry}
+                position={[pt.x, pt.y, pt.z]}
+                scale={[scale, scale, scale]}
+                renderOrder={6}
+              >
+                <meshBasicMaterial
+                  color={idx === 0 ? '#f97316' : '#fbbf24'}
+                  transparent
+                  opacity={0.45 + progress * 0.48}
+                  depthWrite={false}
+                />
+              </mesh>
+            );
+          })}
+          {origin && (
+            <LabelSprite
+              text={`Đầu kỳ (${trajectory.points.length}T)`}
+              position={[origin.x, origin.y + 2.35, origin.z]}
+              bg="rgba(41, 20, 8, 0.94)"
+              border="rgba(251, 146, 60, 0.85)"
+              color="#fed7aa"
+              height={1.95}
+              renderOrder={22}
+            />
+          )}
+        </>
+      )}
+
+      {/* Tethers to Crypto / DeFi / TradFi sub-centroids & floor shadow */}
+      <lineSegments geometry={categoryTetherGeo} renderOrder={3}>
+        <lineBasicMaterial color="#fbbf24" transparent opacity={0.38} depthWrite={false} />
+      </lineSegments>
+
+      {/* Floor projection ring at centroid X, Z */}
+      <mesh
+        position={[latestWorld.x, -HALF_WORLD + 0.08, latestWorld.z]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        renderOrder={3}
+      >
+        <ringGeometry args={[0.9, 1.45, 32]} />
+        <meshBasicMaterial color="#fbbf24" side={THREE.DoubleSide} transparent opacity={0.8} />
+      </mesh>
+
+      {/* Subtle dispersion ring (RMS spread radius) */}
+      <mesh
+        ref={ringRef}
+        position={[latestWorld.x, latestWorld.y, latestWorld.z]}
+        rotation={[Math.PI / 2, 0, 0]}
+        renderOrder={3}
+      >
+        <ringGeometry args={[spreadWorldRadius - 0.14, spreadWorldRadius, 64]} />
+        <meshBasicMaterial
+          color="#fbbf24"
+          side={THREE.DoubleSide}
+          transparent
+          opacity={0.18}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* Live Centroid Orb */}
+      <group ref={coreGroupRef} position={[latestWorld.x, latestWorld.y, latestWorld.z]}>
+        <mesh>
+          <sphereGeometry args={[1.05, 24, 20]} />
+          <meshBasicMaterial color="#fef08a" />
+        </mesh>
+        <mesh>
+          <sphereGeometry args={[2.15, 24, 20]} />
+          <meshBasicMaterial color="#f59e0b" transparent opacity={0.34} depthWrite={false} />
+        </mesh>
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[2.7, 3.1, 48]} />
+          <meshBasicMaterial color="#fbbf24" side={THREE.DoubleSide} transparent opacity={0.88} />
+        </mesh>
+      </group>
+
+      <LabelSprite
+        text={`Tâm chùm sao [${latestPt.col},${latestPt.layer},${latestPt.row}]`}
+        position={[latestWorld.x, latestWorld.y + 3.85, latestWorld.z]}
+        bg="rgba(36, 22, 5, 0.96)"
+        border="rgba(251, 191, 36, 0.95)"
+        color="#fef08a"
+        height={2.3}
+        renderOrder={32}
+      />
+    </group>
+  );
+}
+
+/** Single-draw-call slim 3D trajectories for ALL visible assets simultaneously */
+function AllAssetTrails3D({
+  nodes,
+  trajectoriesById,
+  visibleIds,
+  selectedAssetId,
+}: {
+  nodes: SphereNode[];
+  trajectoriesById: Map<string, ResolvedAssetTrajectory>;
+  visibleIds: Set<string>;
+  selectedAssetId: string | null;
+}) {
+  const lineGeometry = useMemo(() => {
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const baseColor = new THREE.Color();
+    const startColor = new THREE.Color();
+    const segColorA = new THREE.Color();
+    const segColorB = new THREE.Color();
+
+    for (const node of nodes) {
+      if (!visibleIds.has(node.asset.id)) continue;
+      if (node.asset.id === selectedAssetId) continue; // Avoid double-draw with highlighted TrajectoryTrail3D
+      const traj = trajectoriesById.get(node.asset.id);
+      if (!traj || traj.points.length < 2) continue;
+
+      baseColor.set(node.colorHex);
+      startColor.copy(baseColor).multiplyScalar(0.28);
+      const pts = traj.points;
+      const denom = Math.max(1, pts.length - 1);
+
+      for (let i = 1; i < pts.length; i += 1) {
+        const p0 = pts[i - 1];
+        const p1 = pts[i];
+        const x0 = cellToWorld(p0.col);
+        const y0 = cellToWorld(p0.layer);
+        const z0 = cellToWorld(p0.row);
+        // Pin final endpoint to the exact continuous world coordinate of the sphere center
+        const isLast = i === pts.length - 1;
+        const x1 = isLast ? node.x : cellToWorld(p1.col);
+        const y1 = isLast ? node.y : cellToWorld(p1.layer);
+        const z1 = isLast ? node.z : cellToWorld(p1.row);
+
+        const t0 = (i - 1) / denom;
+        const t1 = i / denom;
+        segColorA.copy(startColor).lerp(baseColor, t0);
+        segColorB.copy(startColor).lerp(baseColor, t1);
+
+        positions.push(x0, y0, z0, x1, y1, z1);
+        colors.push(
+          segColorA.r, segColorA.g, segColorA.b,
+          segColorB.r, segColorB.g, segColorB.b
+        );
+      }
+    }
+
+    if (positions.length === 0) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    return geo;
+  }, [nodes, trajectoriesById, visibleIds, selectedAssetId]);
+
+  useEffect(() => {
+    return () => {
+      lineGeometry?.dispose();
+    };
+  }, [lineGeometry]);
+
+  if (!lineGeometry) return null;
+
+  return (
+    <lineSegments geometry={lineGeometry} name="all_assets_trajectories_3d" renderOrder={2}>
+      <lineBasicMaterial
+        vertexColors
+        transparent
+        opacity={selectedAssetId ? 0.18 : 0.44}
+        depthWrite={false}
+      />
+    </lineSegments>
+  );
+}
+
 interface AssetSphereMeshProps {
   node: SphereNode;
   isSelected: boolean;
   isHovered: boolean;
   isNeighbor: boolean;
   isDimmed: boolean;
+  freezeBob: boolean;
   showLabel: boolean;
   reducedMotion: boolean;
   sphereGeometry: THREE.SphereGeometry;
@@ -471,6 +786,7 @@ function AssetSphereMesh({
   isHovered,
   isNeighbor,
   isDimmed,
+  freezeBob,
   showLabel,
   reducedMotion,
   sphereGeometry,
@@ -520,7 +836,7 @@ function AssetSphereMesh({
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
-    if (groupRef.current && !reducedMotion) {
+    if (groupRef.current && !reducedMotion && !freezeBob) {
       const bob = Math.sin(t * 1.15 + node.phaseOffset) * 0.22;
       groupRef.current.position.y = node.y + bob;
     } else if (groupRef.current) {
@@ -566,21 +882,27 @@ function AssetSphereMesh({
         position={[node.x, node.y, node.z]}
         scale={[activeScale, activeScale, activeScale]}
       >
+        {/* Crisp opaque nucleus core dot so every sphere stays visible above dense Waypoint lines */}
         <mesh
           geometry={sphereGeometry}
-          scale={[node.radius * 0.24, node.radius * 0.24, node.radius * 0.24]}
+          scale={[
+            node.radius * (isDimmed ? 0.22 : 0.29),
+            node.radius * (isDimmed ? 0.22 : 0.29),
+            node.radius * (isDimmed ? 0.22 : 0.29),
+          ]}
+          renderOrder={5}
         >
-          <meshBasicMaterial
-            color={node.colorHex}
-            transparent
-            opacity={isDimmed ? 0.12 : isSelected ? 0.96 : 0.76}
-            depthWrite={false}
-          />
+          {isDimmed ? (
+            <meshBasicMaterial key="core-dim" color={node.colorHex} transparent opacity={0.35} depthWrite={false} />
+          ) : (
+            <meshBasicMaterial key="core-solid" color={node.colorHex} depthWrite />
+          )}
         </mesh>
 
         <mesh
           geometry={sphereGeometry}
           scale={[node.radius, node.radius, node.radius]}
+          renderOrder={4}
           onPointerOver={(e) => {
             e.stopPropagation();
             onHover(node.asset.id);
@@ -624,6 +946,7 @@ function AssetSphereMesh({
             geometry={haloGeometry}
             material={haloMaterial}
             scale={[node.radius * 1.42, node.radius * 1.42, node.radius * 1.42]}
+            renderOrder={4}
           />
         )}
 
@@ -686,6 +1009,10 @@ interface DarkGeometrySceneProps {
   hoveredAssetId: string | null;
   activeTrajectory: ResolvedAssetTrajectory | null;
   activeNeighbors: NeighborCorrelation[];
+  showConstellation: boolean;
+  showAllTrajectories: boolean;
+  allTrajectoriesById: Map<string, ResolvedAssetTrajectory>;
+  constellationTrajectory: ResolvedConstellationTrajectory;
   showAllLabels: boolean;
   isSoftwareGl: boolean;
   reducedMotion: boolean;
@@ -706,6 +1033,10 @@ function DarkGeometryScene({
   hoveredAssetId,
   activeTrajectory,
   activeNeighbors,
+  showConstellation,
+  showAllTrajectories,
+  allTrajectoriesById,
+  constellationTrajectory,
   showAllLabels,
   isSoftwareGl,
   reducedMotion,
@@ -777,15 +1108,30 @@ function DarkGeometryScene({
 
       {activeNode && <AxisProjectionRays node={activeNode} />}
 
-      {/* Always keep 3D trajectory & neighbor beams visible while sphere is selected — even when panel is temporarily collapsed */}
+      {showAllTrajectories && (
+        <AllAssetTrails3D
+          nodes={nodes}
+          trajectoriesById={allTrajectoriesById}
+          visibleIds={visibleIds}
+          selectedAssetId={selectedAssetId}
+        />
+      )}
       {selectedNode && activeTrajectory && (
         <TrajectoryTrail3D
+          node={selectedNode}
           trajectory={activeTrajectory}
           currentColorHex={selectedNode.colorHex}
         />
       )}
       {selectedNode && activeNeighbors.length > 0 && (
         <NeighborCorrelationBeams node={selectedNode} neighbors={activeNeighbors} />
+      )}
+      {showConstellation && (
+        <ConstellationTrail3D
+          trajectory={constellationTrajectory}
+          nodes={nodes}
+          reducedMotion={reducedMotion}
+        />
       )}
 
       <group name="asset_spheres_volume">
@@ -802,6 +1148,7 @@ function DarkGeometryScene({
               isHovered={isHovered}
               isNeighbor={isNeighbor}
               isDimmed={!isVisible}
+              freezeBob={showAllTrajectories || isSelected}
               showLabel={showAllLabels || topIds.has(node.asset.id)}
               reducedMotion={reducedMotion}
               sphereGeometry={sharedGeometries.sphere}
@@ -859,6 +1206,11 @@ export function DarkGeometryView({
   const [highlightMetric, setHighlightMetric] = useState<HighlightMetric>('ps');
   const [dockExpanded, setDockExpanded] = useState(true);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
+  const [showConstellation, setShowConstellation] = useState(false);
+  const [showAllTrajectories, setShowAllTrajectories] = useState(false);
+  const [constellationCollapsed, setConstellationCollapsed] = useState(false);
+  const [assetSearch, setAssetSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [historyFile, setHistoryFile] = useState<TrajectoryHistoryFile>(() =>
     loadLocalTrajectoryHistory()
   );
@@ -898,6 +1250,29 @@ export function DarkGeometryView({
 
   const nodes = useMemo(() => buildSphereNodes(assets), [assets]);
 
+  const searchMatches = useMemo(() => {
+    const q = assetSearch.trim().toLowerCase();
+    if (!q) return [];
+    const matched = nodes.filter((node) => {
+      const a = node.asset;
+      return (
+        a.symbol.toLowerCase().includes(q) ||
+        a.name.toLowerCase().includes(q) ||
+        a.category.toLowerCase().includes(q) ||
+        (a.layer ?? '').toLowerCase().includes(q)
+      );
+    });
+    matched.sort((a, b) => {
+      const aSym = a.asset.symbol.toLowerCase();
+      const bSym = b.asset.symbol.toLowerCase();
+      const aExact = aSym === q ? 0 : aSym.startsWith(q) ? 1 : 2;
+      const bExact = bSym === q ? 0 : bSym.startsWith(q) ? 1 : 2;
+      if (aExact !== bExact) return aExact - bExact;
+      return b.asset.sv.ps - a.asset.sv.ps;
+    });
+    return matched.slice(0, 8);
+  }, [nodes, assetSearch]);
+
   // Sync weekly (1w) klines from Binance API Free strictly ONCE per UTC week (Monday 00:00)
   const triggerWeeklySync = useCallback(
     async (force = false) => {
@@ -925,7 +1300,7 @@ export function DarkGeometryView({
     [historyFile, nodes]
   );
 
-  // Trigger initial weekly sync once live assets are ready
+  // Trigger initial weekly Binance sync once live assets are ready (runs once every Monday UTC)
   const autoSyncedOnceRef = useRef(false);
   useEffect(() => {
     if (autoSyncedOnceRef.current || nodes.length === 0) return;
@@ -962,6 +1337,19 @@ export function DarkGeometryView({
     if (!selectedNode) return null;
     return resolveAssetTrajectory(selectedNode, historyFile);
   }, [selectedNode, historyFile]);
+
+  const allTrajectoriesById = useMemo(() => {
+    const map = new Map<string, ResolvedAssetTrajectory>();
+    for (const node of nodes) {
+      map.set(node.asset.id, resolveAssetTrajectory(node, historyFile));
+    }
+    return map;
+  }, [nodes, historyFile]);
+
+  const constellationTrajectory = useMemo(
+    () => resolveConstellationTrajectory(nodes, historyFile),
+    [nodes, historyFile]
+  );
 
   const activeNeighbors = useMemo<NeighborCorrelation[]>(() => {
     if (!selectedNode) return [];
@@ -1020,6 +1408,8 @@ export function DarkGeometryView({
 
   const handleSphereClick = useCallback(
     (node: SphereNode) => {
+      setShowConstellation(false);
+      setConstellationCollapsed(false);
       onSelectAsset(node.asset.id);
       setPanelCollapsed(false);
       TEMP_TARGET_POS.set(node.x, node.y, node.z);
@@ -1032,10 +1422,61 @@ export function DarkGeometryView({
     [onSelectAsset]
   );
 
+  const handleToggleConstellation = useCallback(() => {
+    if (showAllTrajectories) {
+      // Switch cleanly from Mode 3 (All + Constellation) -> Mode 2 (Constellation only)
+      setShowAllTrajectories(false);
+      setShowConstellation(true);
+      onSelectAsset(null);
+      setPanelCollapsed(false);
+      setConstellationCollapsed(false);
+      setFocusGoal({
+        position: DEFAULT_CAMERA_POS.clone(),
+        target: DEFAULT_CAMERA_TARGET.clone(),
+      });
+      return;
+    }
+
+    const next = !showConstellation;
+    setShowConstellation(next);
+    if (next) {
+      onSelectAsset(null);
+      setPanelCollapsed(false);
+      setConstellationCollapsed(false);
+      setFocusGoal({
+        position: DEFAULT_CAMERA_POS.clone(),
+        target: DEFAULT_CAMERA_TARGET.clone(),
+      });
+    } else {
+      setConstellationCollapsed(false);
+    }
+  }, [onSelectAsset, showAllTrajectories, showConstellation]);
+
+  const handleToggleAllTrajectories = useCallback(() => {
+    const next = !showAllTrajectories;
+    setShowAllTrajectories(next);
+    setShowConstellation(next);
+    setConstellationCollapsed(false);
+    if (next) {
+      onSelectAsset(null);
+      setPanelCollapsed(false);
+      setFocusGoal({
+        position: DEFAULT_CAMERA_POS.clone(),
+        target: DEFAULT_CAMERA_TARGET.clone(),
+      });
+    }
+  }, [onSelectAsset, showAllTrajectories]);
+
   const handleClearSelection = useCallback(() => {
     setPanelCollapsed(false);
     onSelectAsset(null);
   }, [onSelectAsset]);
+
+  const handleCloseConstellation = useCallback(() => {
+    setShowConstellation(false);
+    setShowAllTrajectories(false);
+    setConstellationCollapsed(false);
+  }, []);
 
   const handleSelectNeighbor = useCallback(
     (assetId: string) => {
@@ -1062,12 +1503,13 @@ export function DarkGeometryView({
     canvas.addEventListener('webglcontextrestored', onRestored, false);
   }, []);
 
-  const cellStepLabel = GRID_CELLS / subdivisions;
   const totalHistoryPoints = selectedNode
     ? (historyFile.assets[selectedNode.asset.id]?.length ?? 0)
     : 0;
   const hasSelection = selectedNode !== null && activeTrajectory !== null;
   const showExpandedPanel = hasSelection && !panelCollapsed;
+  const showExpandedConstellationPanel = showConstellation && !hasSelection && !constellationCollapsed;
+  const anyRightPanelOpen = showExpandedPanel || showExpandedConstellationPanel;
 
   if (!glInfo.supported) {
     return (
@@ -1128,6 +1570,10 @@ export function DarkGeometryView({
             hoveredAssetId={hoveredAssetId}
             activeTrajectory={hasSelection ? activeTrajectory : null}
             activeNeighbors={hasSelection ? activeNeighbors : []}
+            showConstellation={showConstellation}
+            showAllTrajectories={showAllTrajectories}
+            allTrajectoriesById={allTrajectoriesById}
+            constellationTrajectory={constellationTrajectory}
             showAllLabels={showAllLabels}
             isSoftwareGl={glInfo.isSoftwareGl}
             reducedMotion={reducedMotion}
@@ -1140,10 +1586,105 @@ export function DarkGeometryView({
         </Canvas>
       )}
 
-      {/* Top-Left Minimal Readout (solid dark, zero backdrop-blur over WebGL) */}
-      <div className="pointer-events-none absolute top-4 left-4 z-20 max-w-[300px] rounded-xl bg-[#070c16]/92 border border-slate-700/75 px-3.5 py-2.5 text-slate-100">
-        {activeNode ? (
-          <div className="space-y-1.5">
+      {/* Top-Left Asset Search & Hover Readout Stack (idle Rubik summary text removed per user request) */}
+      <div className="pointer-events-none absolute top-4 left-4 z-20 flex flex-col gap-2 w-[264px] sm:w-[296px] max-w-[calc(100vw-3rem)]">
+        {/* Asset Search Input & Dropdown */}
+        <div className="pointer-events-auto relative">
+          <div className="relative flex items-center">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+            <input
+              type="text"
+              value={assetSearch}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => {
+                window.setTimeout(() => setSearchFocused(false), 120);
+              }}
+              onChange={(e) => {
+                setAssetSearch(e.target.value);
+                setSearchFocused(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setAssetSearch('');
+                  setSearchFocused(false);
+                } else if (e.key === 'Enter' && searchMatches.length > 0) {
+                  e.preventDefault();
+                  const first = searchMatches[0];
+                  handleSphereClick(first);
+                  setAssetSearch('');
+                  setSearchFocused(false);
+                }
+              }}
+              placeholder="Tìm mã / tên tài sản..."
+              aria-label="Tìm tài sản trong khối 3D"
+              className="w-full pl-8 pr-8 py-2 rounded-xl bg-[#070c16]/94 border border-slate-700/80 text-xs text-slate-100 placeholder:text-slate-400 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400/40"
+            />
+            {assetSearch && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAssetSearch('');
+                  setSearchFocused(false);
+                }}
+                aria-label="Xóa tìm kiếm tài sản"
+                className="absolute right-2.5 p-0.5 rounded text-slate-400 hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {searchFocused && assetSearch.trim().length > 0 && (
+            <div className="mt-1.5 rounded-xl bg-[#070c16]/98 border border-slate-700/85 shadow-2xl overflow-hidden max-h-64 overflow-y-auto">
+              {searchMatches.length === 0 ? (
+                <div className="px-3 py-2.5 text-[11px] text-slate-400">
+                  Không tìm thấy tài sản phù hợp.
+                </div>
+              ) : (
+                <ul role="listbox" aria-label="Kết quả tìm kiếm tài sản">
+                  {searchMatches.map((match) => (
+                    <li key={match.asset.id}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleSphereClick(match);
+                          setAssetSearch('');
+                          setSearchFocused(false);
+                        }}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-800/90 border-b border-slate-800/70 last:border-b-0 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="text-xs font-semibold text-slate-100">
+                              {match.asset.symbol}
+                            </span>
+                            <span className="text-[10px] text-slate-400 truncate">
+                              {match.asset.name}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] text-sky-300 tabular-nums shrink-0">
+                            PS {match.asset.sv.ps.toFixed(1)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-500 font-mono tabular-nums">
+                          <span>{match.asset.category}</span>
+                          <span>
+                            Ô [{match.col},{match.layer},{match.row}]
+                          </span>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Show compact readout only when actively hovering or selecting a sphere */}
+        {activeNode && (
+          <div className="rounded-xl bg-[#070c16]/92 border border-slate-700/75 px-3.5 py-2.5 text-slate-100 space-y-1.5">
             <div className="flex items-baseline justify-between gap-3">
               <div className="flex items-baseline gap-2">
                 <span className="text-sm font-bold tracking-tight">{activeNode.asset.symbol}</span>
@@ -1184,20 +1725,6 @@ export function DarkGeometryView({
               <span>TT: {activeNode.asset.liquidity24h}</span>
             </div>
           </div>
-        ) : (
-          <div className="space-y-0.5">
-            <h2 className="text-xs font-semibold tracking-wide text-slate-100">
-              Khối Rubik 256×256×256
-            </h2>
-            <p className="text-[11px] text-slate-400 tabular-nums">
-              {visibleIds.size}/{nodes.length} tinh cầu · Lưới khối {subdivisions}³ (bước {cellStepLabel})
-            </p>
-            <p className="text-[10px] text-sky-300/90">
-              {isSyncingWeekly
-                ? 'Đang lấy nến tuần (1w) từ Binance...'
-                : 'Quỹ đạo nến tuần (1w) · Bấm tinh cầu để xem'}
-            </p>
-          </div>
         )}
       </div>
 
@@ -1217,6 +1744,29 @@ export function DarkGeometryView({
             onClick={handleClearSelection}
             aria-label="Bỏ chọn và ẩn quỹ đạo"
             title="Ẩn quỹ đạo"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Reopen Chip when ConstellationPanel is temporarily collapsed */}
+      {showConstellation && !hasSelection && constellationCollapsed && (
+        <div className="absolute top-4 right-4 z-30 flex items-center gap-1.5 rounded-xl bg-[#070c16]/94 border border-amber-400/55 px-2 py-1.5 text-slate-100 shadow-lg">
+          <button
+            type="button"
+            onClick={() => setConstellationCollapsed(false)}
+            className="px-2 py-0.5 rounded-lg hover:bg-slate-800 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Orbit className="w-3.5 h-3.5 text-amber-300" />
+            <span>Mở bảng Chùm sao</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleCloseConstellation}
+            aria-label="Tắt quỹ đạo chùm sao"
+            title="Tắt quỹ đạo chùm sao"
             className="p-1 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -1247,6 +1797,19 @@ export function DarkGeometryView({
         />
       )}
 
+      {/* Expanded Aggregate Constellation Trajectory Side Panel */}
+      {showExpandedConstellationPanel && (
+        <ConstellationPanel
+          nodes={nodes}
+          trajectory={constellationTrajectory}
+          isSyncingWeekly={isSyncingWeekly}
+          onCollapse={() => setConstellationCollapsed(true)}
+          onClose={handleCloseConstellation}
+          onSelectAsset={handleSelectNeighbor}
+          onRefreshWeekly={() => void triggerWeeklySync(true)}
+        />
+      )}
+
       {/* Bottom-Left Compact Legend */}
       <div className="pointer-events-none hidden md:flex flex-col gap-1.5 absolute bottom-4 left-4 z-20 rounded-xl bg-[#070c16]/90 border border-slate-800 px-3 py-2 text-[10px] text-slate-400">
         <div className="flex items-center gap-2">
@@ -1268,7 +1831,7 @@ export function DarkGeometryView({
       {/* Bottom-Right Collapsible Control Dock */}
       <div
         className={`absolute bottom-4 z-20 flex flex-col items-end gap-2 max-w-[calc(100vw-2rem)] transition-[right] duration-200 ${
-          showExpandedPanel ? 'right-4 sm:right-[372px]' : 'right-4'
+          anyRightPanelOpen ? 'right-4 sm:right-[372px]' : 'right-4'
         }`}
       >
         {dockExpanded && (
@@ -1394,16 +1957,48 @@ export function DarkGeometryView({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => setDockExpanded((v) => !v)}
-          aria-expanded={dockExpanded}
-          title="Ẩn/hiện bảng điều khiển (H)"
-          className="px-2.5 py-1.5 rounded-lg bg-[#070c16]/92 border border-slate-700/80 hover:border-slate-500 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-        >
-          <span>Điều khiển</span>
-          {dockExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleToggleAllTrajectories}
+            aria-pressed={showAllTrajectories}
+            aria-label="Hiển thị đồng loạt quỹ đạo của tất cả tinh cầu và chùm sao"
+            title="Tất cả quỹ đạo & chùm sao"
+            className={`p-1.5 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
+              showAllTrajectories
+                ? 'bg-sky-400/20 border-sky-400/70 text-sky-300'
+                : 'bg-[#070c16]/92 border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-sky-200'
+            }`}
+          >
+            <Waypoints className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleConstellation}
+            aria-pressed={showConstellation && !showAllTrajectories}
+            aria-label="Xem quỹ đạo chung của toàn bộ chùm sao"
+            title="Quỹ đạo chùm sao"
+            className={`p-1.5 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
+              showConstellation && !showAllTrajectories
+                ? 'bg-amber-400/20 border-amber-400/70 text-amber-300'
+                : 'bg-[#070c16]/92 border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-amber-200'
+            }`}
+          >
+            <Orbit className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDockExpanded((v) => !v)}
+            aria-expanded={dockExpanded}
+            title="Ẩn/hiện bảng điều khiển (H)"
+            className="px-2.5 py-1.5 rounded-lg bg-[#070c16]/92 border border-slate-700/80 hover:border-slate-500 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+          >
+            <span>Điều khiển</span>
+            {dockExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+          </button>
+        </div>
       </div>
     </section>
   );

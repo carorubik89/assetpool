@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileSpreadsheet, RefreshCw, Search, X } from 'lucide-react';
+import { RefreshCw, Search, X } from 'lucide-react';
 import {
   DEFAULT_ASSETS,
   DEFAULT_GITHUB_JSON_URL,
@@ -8,10 +8,9 @@ import {
   STORAGE_KEYS,
 } from './data/defaultAssets';
 import { fetchLiveMarketData, fetchOfficialAssetList } from './services/marketService';
-import { AssetCategory, AssetItem, SortField, SyncStatus } from './types/asset';
+import { AssetCategory, AssetItem, SortField } from './types/asset';
 import {
   safeGetStorage,
-  safeRemoveStorage,
   safeSetStorage,
   sanitizeAssetList,
 } from './utils/security';
@@ -23,7 +22,6 @@ import { DarkGeometryView } from './components/DarkGeometryView';
 import { LiquidityGridChart } from './components/LiquidityGridChart';
 import { MarketSnapshotPanel } from './components/MarketSnapshotPanel';
 import { SecurityReviewView } from './components/SecurityReviewView';
-import { SourceModal } from './components/SourceModal';
 
 type AppTab = 'home' | 'geometry' | 'about' | 'audit';
 type CategoryFilter = 'ALL' | AssetCategory;
@@ -84,14 +82,7 @@ export default function App() {
   const [lastSyncMs, setLastSyncMs] = useState<number>(() => getLastMarketSyncAt());
   const [nextSyncMs, setNextSyncMs] = useState<number>(() => getNextHourlyBoundaryMs());
   const [cooldownSec, setCooldownSec] = useState<number>(0);
-  const [isSourceModalOpen, setIsSourceModalOpen] = useState(false);
-  const [customSourceUrl, setCustomSourceUrl] = useState<string>(() => getActiveSourceUrl());
   const [localVisits, setLocalVisits] = useState<number>(1);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>({
-    phase: 'idle',
-    message: 'Lịch trình cố định mỗi 1 giờ (đầu mỗi giờ)',
-    sourceNote: 'Nguồn danh mục: CSV chính thức',
-  });
 
   const syncingRef = useRef(false);
   const assetsRef = useRef(assets);
@@ -146,30 +137,12 @@ export default function App() {
 
       try {
         let workingAssets = assetsRef.current;
-        let sourceNote = 'Nguồn danh mục: CSV chính thức (/data/assets.csv)';
-        let sourceError: string | null = null;
 
-        // Step 1: Always sync official asset list from CSV (/data/assets.csv or custom GitHub Raw URL)
-        setSyncStatus({
-          phase: 'loading',
-          message: 'Bước 1/2: Đang đọc danh sách tài sản chính thức (CSV)...',
-          sourceNote,
-        });
-
+        // Step 1: Always sync official asset list from CSV (/data/assets.csv or default URL)
         const srcResult = await fetchOfficialAssetList(activeUrl, workingAssets);
         if (srcResult.assets && srcResult.status !== 'error') {
           workingAssets = srcResult.assets;
           setAssets(workingAssets);
-          if (srcResult.status === 'github_csv') {
-            sourceNote = `Nguồn danh mục: GitHub CSV (${srcResult.count} tài sản)`;
-          } else if (srcResult.status === 'github_json') {
-            sourceNote = `Nguồn danh mục: GitHub JSON (${srcResult.count} tài sản)`;
-          } else {
-            sourceNote = `Nguồn danh mục: CSV chính thức (${srcResult.count} tài sản)`;
-          }
-        } else if (srcResult.status === 'error') {
-          sourceError = srcResult.error ?? 'Lỗi đọc nguồn danh mục';
-          sourceNote = `Nguồn danh mục: Bản lưu cục bộ (${sourceError})`;
         }
 
         // Step 2: Enforce fixed 1-hour Binance API schedule using persisted timestamp
@@ -189,21 +162,8 @@ export default function App() {
           setLastSyncMs(storedSyncAt);
           setNextSyncMs(getNextHourlyBoundaryMs(nowMs));
           safeSetStorage(window.localStorage, STORAGE_KEYS.assetsCache, JSON.stringify(workingAssets));
-          setSyncStatus({
-            phase: sourceError ? 'warning' : 'ok',
-            message: sourceError
-              ? 'Lỗi đọc nguồn mới · giữ bản lưu & giá khung giờ hiện tại'
-              : 'Đang dùng bản cache khung giờ này (tránh quá tải Binance API)',
-            sourceNote,
-          });
           return;
         }
-
-        setSyncStatus({
-          phase: 'loading',
-          message: 'Bước 2/2: Đang đồng bộ giá, spread & nến 60d (lịch 1 giờ/lần)...',
-          sourceNote,
-        });
 
         const market = await fetchLiveMarketData(workingAssets);
         const finishedAt = Date.now();
@@ -212,26 +172,6 @@ export default function App() {
         setNextSyncMs(getNextHourlyBoundaryMs(finishedAt));
         safeSetStorage(window.localStorage, STORAGE_KEYS.assetsCache, JSON.stringify(market.assets));
         safeSetStorage(window.localStorage, STORAGE_KEYS.lastMarketSyncAt, String(finishedAt));
-
-        if (sourceError) {
-          setSyncStatus({
-            phase: 'warning',
-            message: 'Lỗi đọc nguồn danh mục · đang hiển thị bản dự phòng',
-            sourceNote,
-          });
-        } else if (market.warning) {
-          setSyncStatus({
-            phase: 'warning',
-            message: 'Binance API tạm chưa phản hồi, giữ giá gần nhất',
-            sourceNote,
-          });
-        } else {
-          setSyncStatus({
-            phase: 'ok',
-            message: `Đã đồng bộ ${market.liveCount} mã trực tiếp (cố định mỗi 1 giờ)`,
-            sourceNote,
-          });
-        }
       } finally {
         setIsSyncing(false);
         syncingRef.current = false;
@@ -270,24 +210,6 @@ export default function App() {
     () => (detailAssetId ? enrichedAssets.find((a) => a.id === detailAssetId) ?? null : null),
     [detailAssetId, enrichedAssets]
   );
-
-  const handleSaveSourceUrl = (validUrl: string) => {
-    if (validUrl) {
-      safeSetStorage(window.localStorage, STORAGE_KEYS.customJsonUrl, validUrl);
-    } else {
-      safeRemoveStorage(window.localStorage, STORAGE_KEYS.customJsonUrl);
-    }
-    setCustomSourceUrl(validUrl);
-    setIsSourceModalOpen(false);
-    void syncAllData({ overrideUrl: validUrl, forceMarket: true });
-  };
-
-  const handleResetDefault = () => {
-    safeRemoveStorage(window.localStorage, STORAGE_KEYS.customJsonUrl);
-    setCustomSourceUrl('');
-    setIsSourceModalOpen(false);
-    void syncAllData({ overrideUrl: '', forceMarket: false });
-  };
 
   const handleSelectAssetFromChart = (assetId: string) => {
     setSelectedAssetId((prev) => {
@@ -452,7 +374,7 @@ export default function App() {
             {/* State Vector V1.1 Market Snapshot Overview */}
             <MarketSnapshotPanel snapshot={marketSnapshot} />
 
-            {/* Toolbar: Segmented Filter Tabs, Search, Sort & CSV Source */}
+            {/* Toolbar: Segmented Filter Tabs, Search & Sort */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
               <div
                 role="tablist"
@@ -519,15 +441,6 @@ export default function App() {
                   <option value="changeAsc">Giảm mạnh nhất (24H)</option>
                   <option value="symbol">Theo mã (A–Z)</option>
                 </select>
-
-                <button
-                  type="button"
-                  onClick={() => setIsSourceModalOpen(true)}
-                  className="px-3 py-2 rounded-lg bg-white border border-slate-200 hover:border-slate-300 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Nguồn CSV</span>
-                </button>
               </div>
             </div>
 
@@ -579,15 +492,8 @@ export default function App() {
               </div>
             )}
 
-            {/* Fixed Hourly Schedule & Sync Metadata Row */}
-            <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
-              <span>
-                {syncStatus.sourceNote}
-                <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
-                <span className={syncStatus.phase === 'warning' ? 'text-amber-700 font-medium' : ''}>
-                  {syncStatus.message}
-                </span>
-              </span>
+            {/* Fixed Hourly Schedule Metadata Row */}
+            <div className="pt-2 flex justify-end text-xs text-slate-500">
               <span className="font-mono tabular-nums whitespace-nowrap">
                 Cập nhật: {formatClockTime(lastSyncMs)} · Lần tới: {formatClockTime(nextSyncMs)} (mỗi 1 giờ)
               </span>
@@ -623,15 +529,6 @@ export default function App() {
           </div>
         </div>
       </footer>
-
-      {/* Accessible CSV / GitHub Source Config Modal */}
-      <SourceModal
-        isOpen={isSourceModalOpen}
-        currentUrl={customSourceUrl}
-        onClose={() => setIsSourceModalOpen(false)}
-        onSave={handleSaveSourceUrl}
-        onResetDefault={handleResetDefault}
-      />
 
       {/* Full State Vector V1.1 + Second Economy CSV Architecture Inspector Modal */}
       <AssetDetailModal

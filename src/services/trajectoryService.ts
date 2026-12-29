@@ -1,5 +1,7 @@
 import {
+  ConstellationTrajectoryPoint,
   ResolvedAssetTrajectory,
+  ResolvedConstellationTrajectory,
   TrajectoryHistoryFile,
   TrajectorySnapshotPoint,
 } from '../types/trajectory';
@@ -357,31 +359,56 @@ export function resolveAssetTrajectory(
   let source: ResolvedAssetTrajectory['source'] = 'single';
   let points: TrajectorySnapshotPoint[] = [];
 
+  const currentWeek = getWeekStartUtcMs(Date.now());
+  const livePoint: TrajectorySnapshotPoint = {
+    t: currentWeek,
+    col: node.col,
+    layer: node.layer,
+    row: node.row,
+    price: node.asset.price,
+    change24h: node.asset.change24h,
+    liquidityUsd: node.asset.liquidityUsd,
+    ps: node.asset.sv.ps,
+    kappa: node.asset.sv.kappa,
+    hamiltonian: node.asset.sv.hamiltonian,
+    fAsset: node.asset.sv.fAsset,
+    mDir: node.asset.sv.mDir,
+    sv: node.asset.sv.sv,
+  };
+
   if (savedWeekly.length >= 2) {
     source = node.asset.binanceSymbol ? 'weekly_binance' : 'weekly_snapshot';
-    points = savedWeekly;
+    const lastSaved = savedWeekly[savedWeekly.length - 1];
+    if (getWeekStartUtcMs(lastSaved.t) < currentWeek) {
+      // Newer week started: keep historical points intact and connect smoothly to current live node
+      points = [...savedWeekly, livePoint];
+    } else {
+      // Same week: shift trail gently so the latest point stays locked to the live sphere after hourly updates / 3D relaxation
+      const offCol = node.col - lastSaved.col;
+      const offLayer = node.layer - lastSaved.layer;
+      const offRow = node.row - lastSaved.row;
+      points = savedWeekly.map((pt, idx) => {
+        if (idx === savedWeekly.length - 1) return livePoint;
+        return {
+          ...pt,
+          col: Math.round(clampNum(pt.col + offCol, 4, 251)),
+          layer: Math.round(clampNum(pt.layer + offLayer, 4, 251)),
+          row: Math.round(clampNum(pt.row + offRow, 4, 251)),
+        };
+      });
+    }
   } else if (savedWeekly.length === 1) {
-    source = 'single';
-    points = savedWeekly;
+    const only = savedWeekly[0];
+    if (getWeekStartUtcMs(only.t) < currentWeek) {
+      source = 'weekly_snapshot';
+      points = [only, livePoint];
+    } else {
+      source = 'single';
+      points = [livePoint];
+    }
   } else {
     source = 'single';
-    points = [
-      {
-        t: getWeekStartUtcMs(Date.now()),
-        col: node.col,
-        layer: node.layer,
-        row: node.row,
-        price: node.asset.price,
-        change24h: node.asset.change24h,
-        liquidityUsd: node.asset.liquidityUsd,
-        ps: node.asset.sv.ps,
-        kappa: node.asset.sv.kappa,
-        hamiltonian: node.asset.sv.hamiltonian,
-        fAsset: node.asset.sv.fAsset,
-        mDir: node.asset.sv.mDir,
-        sv: node.asset.sv.sv,
-      },
-    ];
+    points = [livePoint];
   }
 
   const first = points[0];
@@ -620,3 +647,292 @@ export function buildPositionTrajectoryInsight(
     tone,
   };
 }
+
+function buildLiveConstellationPoint(
+  nodes: SphereNode[],
+  timestampMs: number
+): ConstellationTrajectoryPoint {
+  const n = nodes.length;
+  if (n === 0) {
+    return {
+      t: getWeekStartUtcMs(timestampMs),
+      col: 128,
+      layer: 128,
+      row: 128,
+      avgPs: 0,
+      avgKappa: 0,
+      avgHamiltonian: 0,
+      avgFAsset: 0,
+      avgMDir: 0,
+      avgSv: 0,
+      totalLiquidityUsd: 0,
+      spreadRadius: 0,
+      contributingCount: 0,
+      pctUp: 0,
+    };
+  }
+
+  let sumX = 0;
+  let sumY = 0;
+  let sumZ = 0;
+  let sumPs = 0;
+  let sumKappa = 0;
+  let sumH = 0;
+  let sumF = 0;
+  let sumM = 0;
+  let sumSv = 0;
+  let totalLiq = 0;
+  let upCount = 0;
+
+  for (const node of nodes) {
+    sumX += node.col;
+    sumY += node.layer;
+    sumZ += node.row;
+    sumPs += node.asset.sv.ps;
+    sumKappa += node.asset.sv.kappa;
+    sumH += node.asset.sv.hamiltonian;
+    sumF += node.asset.sv.fAsset;
+    sumM += node.asset.sv.mDir;
+    sumSv += node.asset.sv.sv;
+    totalLiq += node.asset.liquidityUsd;
+    if (node.asset.change24h > 0) upCount += 1;
+  }
+
+  const col = sumX / n;
+  const layer = sumY / n;
+  const row = sumZ / n;
+
+  let sqDistSum = 0;
+  for (const node of nodes) {
+    const dx = node.col - col;
+    const dy = node.layer - layer;
+    const dz = node.row - row;
+    sqDistSum += dx * dx + dy * dy + dz * dz;
+  }
+
+  return {
+    t: getWeekStartUtcMs(timestampMs),
+    col: Math.round(clampNum(col, 0, 255)),
+    layer: Math.round(clampNum(layer, 0, 255)),
+    row: Math.round(clampNum(row, 0, 255)),
+    avgPs: Number((sumPs / n).toFixed(2)),
+    avgKappa: Number((sumKappa / n).toFixed(4)),
+    avgHamiltonian: Number((sumH / n).toFixed(4)),
+    avgFAsset: Number((sumF / n).toFixed(4)),
+    avgMDir: Number((sumM / n).toFixed(4)),
+    avgSv: Number((sumSv / n).toFixed(4)),
+    totalLiquidityUsd: Math.round(totalLiq),
+    spreadRadius: Number(Math.sqrt(sqDistSum / n).toFixed(2)),
+    contributingCount: n,
+    pctUp: Number(((upCount / n) * 100).toFixed(1)),
+  };
+}
+
+/**
+ * Computes the aggregate weekly centroid trajectory and spatial dispersion (RMS spread)
+ * across the entire constellation of spheres in the 256×256×256 cube.
+ */
+export function resolveConstellationTrajectory(
+  nodes: SphereNode[],
+  history: TrajectoryHistoryFile
+): ResolvedConstellationTrajectory {
+  const currentWeek = getWeekStartUtcMs(Date.now());
+  const livePoint = buildLiveConstellationPoint(nodes, currentWeek);
+
+  const buckets = new Map<number, TrajectorySnapshotPoint[]>();
+  const nodeIds = new Set(nodes.map((n) => n.asset.id));
+
+  for (const [assetId, list] of Object.entries(history.assets)) {
+    if (!nodeIds.has(assetId)) continue;
+    for (const pt of list) {
+      const wk = getWeekStartUtcMs(pt.t);
+      if (wk >= currentWeek) continue; // Current week uses exact live centroid
+      const existing = buckets.get(wk);
+      if (existing) existing.push(pt);
+      else buckets.set(wk, [pt]);
+    }
+  }
+
+  const points: ConstellationTrajectoryPoint[] = [];
+  const sortedWeeks = Array.from(buckets.keys()).sort((a, b) => a - b);
+
+  for (const wk of sortedWeeks) {
+    const list = buckets.get(wk);
+    if (!list || list.length < 2) continue;
+    const n = list.length;
+
+    let sumX = 0;
+    let sumY = 0;
+    let sumZ = 0;
+    let sumPs = 0;
+    let sumKappa = 0;
+    let sumH = 0;
+    let sumF = 0;
+    let sumM = 0;
+    let sumSv = 0;
+    let totalLiq = 0;
+    let upCount = 0;
+
+    for (const p of list) {
+      sumX += p.col;
+      sumY += p.layer;
+      sumZ += p.row;
+      sumPs += p.ps;
+      sumKappa += p.kappa;
+      sumH += p.hamiltonian;
+      sumF += p.fAsset;
+      sumM += p.mDir;
+      sumSv += p.sv;
+      totalLiq += p.liquidityUsd;
+      if (p.change24h > 0) upCount += 1;
+    }
+
+    const col = sumX / n;
+    const layer = sumY / n;
+    const row = sumZ / n;
+
+    let sqDistSum = 0;
+    for (const p of list) {
+      const dx = p.col - col;
+      const dy = p.layer - layer;
+      const dz = p.row - row;
+      sqDistSum += dx * dx + dy * dy + dz * dz;
+    }
+
+    points.push({
+      t: wk,
+      col: Math.round(clampNum(col, 0, 255)),
+      layer: Math.round(clampNum(layer, 0, 255)),
+      row: Math.round(clampNum(row, 0, 255)),
+      avgPs: Number((sumPs / n).toFixed(2)),
+      avgKappa: Number((sumKappa / n).toFixed(4)),
+      avgHamiltonian: Number((sumH / n).toFixed(4)),
+      avgFAsset: Number((sumF / n).toFixed(4)),
+      avgMDir: Number((sumM / n).toFixed(4)),
+      avgSv: Number((sumSv / n).toFixed(4)),
+      totalLiquidityUsd: Math.round(totalLiq),
+      spreadRadius: Number(Math.sqrt(sqDistSum / n).toFixed(2)),
+      contributingCount: n,
+      pctUp: Number(((upCount / n) * 100).toFixed(1)),
+    });
+  }
+
+  points.push(livePoint);
+
+  if (points.length < 2) {
+    return {
+      points,
+      deltaX: 0,
+      deltaY: 0,
+      deltaZ: 0,
+      deltaPs: 0,
+      deltaSpread: 0,
+      totalDistance: 0,
+      recentDeltaY: 0,
+      recentDeltaPs: 0,
+      recentDeltaSpread: 0,
+      recentWeeksCount: 1,
+      minY: livePoint.layer,
+      maxY: livePoint.layer,
+      avgY: livePoint.layer,
+      yPercentilePct: 50,
+      zoneLabel: 'Mốc khởi đầu',
+      trendLabel: 'Chưa đủ dữ liệu đa tuần để dựng quỹ đạo chùm sao',
+      trendTone: 'flat',
+      cohesionLabel: 'Ổn định',
+      synthesisSentence: `Tâm chùm sao (${nodes.length} tinh cầu) hiện ở Ô [${livePoint.col}, ${livePoint.layer}, ${livePoint.row}] với PS trung bình ${livePoint.avgPs.toFixed(1)} và bán kính phân tán R=${livePoint.spreadRadius.toFixed(1)} ô. Hãy đồng bộ nến tuần (1w) để theo dõi hướng dịch chuyển toàn thị trường.`,
+    };
+  }
+
+  const first = points[0];
+  const last = points[points.length - 1];
+  const deltaX = last.col - first.col;
+  const deltaY = last.layer - first.layer;
+  const deltaZ = last.row - first.row;
+  const deltaPs = last.avgPs - first.avgPs;
+  const deltaSpread = last.spreadRadius - first.spreadRadius;
+
+  let totalDistance = 0;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let sumY = 0;
+
+  for (let i = 0; i < points.length; i += 1) {
+    const pt = points[i];
+    if (pt.layer < minY) minY = pt.layer;
+    if (pt.layer > maxY) maxY = pt.layer;
+    sumY += pt.layer;
+    if (i > 0) {
+      const dx = pt.col - points[i - 1].col;
+      const dy = pt.layer - points[i - 1].layer;
+      const dz = pt.row - points[i - 1].row;
+      totalDistance += Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+  }
+
+  const avgY = sumY / points.length;
+  const spanY = maxY - minY;
+  const yPercentilePct = spanY > 0 ? clampNum(((last.layer - minY) / spanY) * 100, 0, 100) : 50;
+
+  const lookbackIdx = Math.max(0, points.length - Math.min(4, points.length));
+  const recentAnchor = points[lookbackIdx];
+  const recentWeeksCount = Math.max(1, points.length - 1 - lookbackIdx);
+  const recentDeltaY = last.layer - recentAnchor.layer;
+  const recentDeltaPs = last.avgPs - recentAnchor.avgPs;
+  const recentDeltaSpread = last.spreadRadius - recentAnchor.spreadRadius;
+
+  let zoneLabel = 'Vùng cân bằng giữa biên độ';
+  if (yPercentilePct >= 75) zoneLabel = 'Sát đỉnh hành lang thị trường';
+  else if (yPercentilePct >= 55) zoneLabel = 'Nửa trên hành lang thị trường';
+  else if (yPercentilePct <= 25) zoneLabel = 'Sát đáy hành lang thị trường';
+  else if (yPercentilePct <= 45) zoneLabel = 'Nửa dưới hành lang thị trường';
+
+  let trendLabel = 'Chùm sao đi ngang cân bằng';
+  let trendTone: ResolvedConstellationTrajectory['trendTone'] = 'flat';
+  if (recentDeltaY >= 4 || (deltaY >= 6 && recentDeltaY >= 0)) {
+    trendLabel = 'Chùm sao đồng thuận nâng tầng chất lượng (Risk-On)';
+    trendTone = 'up';
+  } else if (recentDeltaY <= -4 || (deltaY <= -6 && recentDeltaY <= 0)) {
+    trendLabel = 'Toàn chùm sao đang hạ tầng phòng thủ (Risk-Off)';
+    trendTone = 'down';
+  } else if (totalDistance >= 45) {
+    trendLabel = 'Chùm sao luân chuyển mạnh nhưng chưa phá vỡ rõ xu hướng';
+    trendTone = 'volatile';
+  }
+
+  let cohesionLabel = 'Độ tụ ổn định';
+  let cohesionNote = 'Khoảng cách giữa các tinh cầu giữ tương đối ổn định.';
+  if (recentDeltaSpread <= -2.5) {
+    cohesionLabel = 'Đang hội tụ (đồng pha)';
+    cohesionNote = `Bán kính phân tán thu hẹp ${Math.abs(recentDeltaSpread).toFixed(1)} ô trong ${recentWeeksCount} tuần — các tinh cầu có xu hướng di chuyển đồng pha hơn.`;
+  } else if (recentDeltaSpread >= 2.5) {
+    cohesionLabel = 'Đang phân hóa (tách pha)';
+    cohesionNote = `Bán kính phân tán mở rộng +${recentDeltaSpread.toFixed(1)} ô trong ${recentWeeksCount} tuần — thị trường phân hóa rõ giữa nhóm dẫn dắt và nhóm suy yếu.`;
+  }
+
+  const synthesisSentence = `Tâm chùm sao (${last.contributingCount} tinh cầu) đang ở tầng Y=${last.layer} (${yPercentilePct.toFixed(0)}% biên độ ${minY}–${maxY}, TB ${avgY.toFixed(0)}) với PS trung bình ${last.avgPs.toFixed(1)} (${recentDeltaPs >= 0 ? '+' : ''}${recentDeltaPs.toFixed(1)} PS trong ${recentWeeksCount} tuần gần nhất). ${cohesionNote}`;
+
+  return {
+    points,
+    deltaX,
+    deltaY,
+    deltaZ,
+    deltaPs,
+    deltaSpread,
+    totalDistance,
+    recentDeltaY,
+    recentDeltaPs,
+    recentDeltaSpread,
+    recentWeeksCount,
+    minY,
+    maxY,
+    avgY,
+    yPercentilePct,
+    zoneLabel,
+    trendLabel,
+    trendTone,
+    cohesionLabel,
+    synthesisSentence,
+  };
+}
+
