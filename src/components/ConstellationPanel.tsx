@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Copy,
   Orbit,
@@ -11,6 +12,7 @@ import { AssetCategory } from '../types/asset';
 import { ResolvedConstellationTrajectory } from '../types/trajectory';
 import { SphereNode } from '../utils/geometryCoords';
 import { copyToClipboard, formatChangePercent } from '../utils/formatters';
+import { IndicatorSymbol } from './MathFormula';
 
 export interface ConstellationPanelProps {
   nodes: SphereNode[];
@@ -20,6 +22,7 @@ export interface ConstellationPanelProps {
   onClose: () => void;
   onSelectAsset: (assetId: string) => void;
   onRefreshWeekly: () => void;
+  onOpenGuide?: () => void;
 }
 
 function formatWeekDate(ts: number): string {
@@ -52,6 +55,7 @@ export function ConstellationPanel({
   onClose,
   onSelectAsset,
   onRefreshWeekly,
+  onOpenGuide,
 }: ConstellationPanelProps) {
   const [copied, setCopied] = useState(false);
 
@@ -283,27 +287,37 @@ export function ConstellationPanel({
           {/* Delta Strip */}
           <div className="grid grid-cols-5 gap-1.5 pt-1.5 border-t border-slate-800/90 font-mono text-[10px] tabular-nums text-center">
             <div className="rounded-lg bg-slate-900/80 py-1 px-1">
-              <span className="block text-[9px] text-slate-500">ΔX</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_X" />
+              </span>
               <span className="text-slate-200">{signed(trajectory.deltaX)}</span>
             </div>
             <div className="rounded-lg bg-slate-900/80 py-1 px-1">
-              <span className="block text-[9px] text-slate-500">ΔY</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_Y" />
+              </span>
               <span className={trajectory.deltaY >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
                 {signed(trajectory.deltaY)}
               </span>
             </div>
             <div className="rounded-lg bg-slate-900/80 py-1 px-1">
-              <span className="block text-[9px] text-slate-500">ΔZ</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_Z" />
+              </span>
               <span className="text-slate-200">{signed(trajectory.deltaZ)}</span>
             </div>
             <div className="rounded-lg bg-slate-900/80 py-1 px-1">
-              <span className="block text-[9px] text-slate-500">ΔPS</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_PS" />
+              </span>
               <span className={trajectory.deltaPs >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
                 {signed(trajectory.deltaPs, 1)}
               </span>
             </div>
             <div className="rounded-lg bg-slate-900/80 py-1 px-1">
-              <span className="block text-[9px] text-slate-500">ΔR</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_R" />
+              </span>
               <span className="text-amber-300">{signed(trajectory.deltaSpread, 1)}</span>
             </div>
           </div>
@@ -319,36 +333,55 @@ export function ConstellationPanel({
           </div>
           <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
             <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
-              <span className="block text-[9px] uppercase text-slate-500">PS TB</span>
+              <span className="block text-[9px] uppercase text-slate-400">
+                <IndicatorSymbol id="PS_BAR" />
+              </span>
               <span className="text-xs font-semibold text-slate-100">{latest.avgPs.toFixed(1)}</span>
             </div>
             <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
-              <span className="block text-[9px] uppercase text-slate-500">Bán kính R</span>
+              <span className="block text-[9px] uppercase text-slate-400">
+                Bán kính <IndicatorSymbol id="R_SPREAD" />
+              </span>
               <span className="text-xs font-semibold text-amber-300">{latest.spreadRadius.toFixed(1)}</span>
             </div>
             <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
-              <span className="block text-[9px] uppercase text-slate-500">κ / ℋ TB</span>
-              <span className="text-[11px] font-semibold text-slate-200">
+              <span className="block text-[9px] text-slate-400 inline-flex items-baseline gap-1">
+                <IndicatorSymbol id="KAPPA" />
+                <span>/</span>
+                <IndicatorSymbol id="HAMILTONIAN" />
+                <span>TB</span>
+              </span>
+              <span className="text-[11px] font-semibold text-slate-200 block">
                 {latest.avgKappa.toFixed(2)} / {latest.avgHamiltonian.toFixed(2)}
               </span>
             </div>
             <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
-              <span className="block text-[9px] uppercase text-slate-500">F_mkt</span>
+              <span className="block text-[9px] text-slate-400">
+                <IndicatorSymbol id="F_MKT" />
+              </span>
               <span className={latest.avgFAsset >= 0 ? 'text-xs font-semibold text-emerald-400' : 'text-xs font-semibold text-rose-400'}>
                 {signed(latest.avgFAsset, 2)}
               </span>
             </div>
             <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
-              <span className="block text-[9px] uppercase text-slate-500">M_dir TB</span>
+              <span className="block text-[9px] text-slate-400">
+                <IndicatorSymbol id="M_DIR" suffix=" TB" />
+              </span>
               <span className={latest.avgMDir >= 0 ? 'text-xs font-semibold text-emerald-400' : 'text-xs font-semibold text-rose-400'}>
                 {signed(latest.avgMDir, 2)}
               </span>
             </div>
-            <div className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2">
-              <span className="block text-[9px] uppercase text-slate-500">Tỷ lệ tăng</span>
+            <div
+              title="Phần trăm tinh cầu đang có giá dương trong kỳ."
+              className="rounded-lg bg-[#0b1320] border border-slate-800 px-2.5 py-2"
+            >
+              <span className="block text-[9px] uppercase text-slate-400">Tỷ lệ tăng</span>
               <span className="text-xs font-semibold text-slate-100">{latest.pctUp.toFixed(0)}%</span>
             </div>
           </div>
+          <p className="text-[10px] text-slate-400 leading-relaxed">
+            <IndicatorSymbol id="R_SPREAD" className="text-amber-300" /> lớn cho thấy các tinh cầu phân tán rộng; <IndicatorSymbol id="KAPPA" className="text-sky-300" /> thấp đi kèm <IndicatorSymbol id="HAMILTONIAN" className="text-rose-300" /> cao cảnh báo cụm đang mong manh.
+          </p>
         </section>
 
         {/* Sub-Cluster Centers */}
@@ -357,21 +390,34 @@ export function ConstellationPanel({
             Tâm các phân cụm hiện tại
           </h4>
           <div className="space-y-1.5">
-            {categoryCenters.map((c) => (
-              <div
-                key={c.category}
-                className="flex items-center justify-between rounded-lg bg-[#0b1320] border border-slate-800 px-3 py-2 font-mono text-[11px] tabular-nums"
-              >
-                <div>
-                  <span className="font-sans font-semibold text-slate-100">{c.category}</span>
-                  <span className="ml-1.5 text-[10px] text-slate-500">({c.count})</span>
+            {categoryCenters.map((c) => {
+              const dotColor =
+                c.category === AssetCategory.CRYPTO
+                  ? '#38bdf8'
+                  : c.category === AssetCategory.DEFI
+                  ? '#a78bfa'
+                  : '#2dd4bf';
+              return (
+                <div
+                  key={c.category}
+                  className="flex items-center justify-between rounded-lg bg-[#0b1320] border border-slate-800 px-3 py-2 font-mono text-[11px] tabular-nums"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: dotColor }}
+                    />
+                    <span className="font-sans font-semibold text-slate-100">{c.category}</span>
+                    <span className="text-[10px] text-slate-500">({c.count})</span>
+                  </div>
+                  <div className="text-slate-300">
+                    [{c.avgX},{c.avgY},{c.avgZ}]
+                    <span className="ml-2 text-amber-300">PS {c.avgPs.toFixed(1)}</span>
+                  </div>
                 </div>
-                <div className="text-slate-300">
-                  [{c.avgX},{c.avgY},{c.avgZ}]
-                  <span className="ml-2 text-amber-300">PS {c.avgPs.toFixed(1)}</span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -459,6 +505,20 @@ export function ConstellationPanel({
           </div>
         </section>
       </div>
+
+      {/* Footer Action to Open KaTeX Guide Modal */}
+      {onOpenGuide && (
+        <div className="px-4 py-2.5 border-t border-slate-800 bg-[#050911] shrink-0 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onOpenGuide}
+            className="flex-1 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-sky-300" />
+            <span>Giải thích chỉ số & công thức</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

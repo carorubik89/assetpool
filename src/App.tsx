@@ -18,6 +18,7 @@ import { computeStateVectors } from './utils/stateVector';
 import { AboutContactView } from './components/AboutContactView';
 import { AssetCard } from './components/AssetCard';
 import { AssetDetailModal } from './components/AssetDetailModal';
+import { IndicatorGuideModal } from './components/IndicatorGuideModal';
 import { DarkGeometryView } from './components/DarkGeometryView';
 import { LiquidityGridChart } from './components/LiquidityGridChart';
 import { MarketSnapshotPanel } from './components/MarketSnapshotPanel';
@@ -78,6 +79,7 @@ export default function App() {
   const [sortBy, setSortBy] = useState<SortField>('liquidity');
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [detailAssetId, setDetailAssetId] = useState<string | null>(null);
+  const [showIndicatorGuide, setShowIndicatorGuide] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncMs, setLastSyncMs] = useState<number>(() => getLastMarketSyncAt());
   const [nextSyncMs, setNextSyncMs] = useState<number>(() => getNextHourlyBoundaryMs());
@@ -372,7 +374,10 @@ export default function App() {
             />
 
             {/* State Vector V1.1 Market Snapshot Overview */}
-            <MarketSnapshotPanel snapshot={marketSnapshot} />
+            <MarketSnapshotPanel
+              snapshot={marketSnapshot}
+              onOpenGuide={() => setShowIndicatorGuide(true)}
+            />
 
             {/* Toolbar: Segmented Filter Tabs, Search & Sort */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
@@ -535,6 +540,13 @@ export default function App() {
         asset={detailAsset}
         marketSnapshot={marketSnapshot}
         onClose={() => setDetailAssetId(null)}
+        onOpenGuide={() => setShowIndicatorGuide(true)}
+      />
+
+      {/* Shared One Truth KaTeX Indicator Guide */}
+      <IndicatorGuideModal
+        isOpen={showIndicatorGuide}
+        onClose={() => setShowIndicatorGuide(false)}
       />
     </div>
   );

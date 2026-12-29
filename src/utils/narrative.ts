@@ -171,3 +171,82 @@ export function buildAssetNarrative(
 
   return { marketPart, assetPart, actionLabel, sizingPart, fullText };
 }
+
+/**
+ * Formats complete asset details (State Vector V1.1 metrics, market context,
+ * Second Economy profile, and a suggested question) into a clean report for asking an Agent.
+ */
+export function buildAssetAgentReport(
+  asset: EnrichedAsset,
+  snapshot: MarketSnapshot,
+  formatPrice: (price: number) => string,
+  formatChange: (change: number) => string
+): string {
+  const { sv } = asset;
+  const narrative = buildAssetNarrative(asset, snapshot);
+
+  const lines: string[] = [
+    `=== HỒ SƠ CHI TIẾT TÀI SẢN: ${asset.symbol} (${asset.name}) ===`,
+    `Nhóm: ${asset.category}${asset.layer ? ` | Layer: ${asset.layer}` : ''} | Nguồn: ${asset.source}`,
+    `Giá tham chiếu: ${formatPrice(asset.price)} | Biến động 24H: ${formatChange(asset.change24h)} | Thanh khoản 24H: ${asset.liquidity24h}`,
+    `Dữ liệu cửa sổ: ${sv.windowLabel}${!sv.isDeepData ? ' (giới hạn nến, Q_state giảm)' : ''}`,
+    ``,
+    `1. TÓM TẮT ĐIỀU HÀNH`,
+    `- ${narrative.fullText}`,
+    `- Bối cảnh thị trường (${snapshot.regime}): F_mkt=${formatSigned(snapshot.fMkt, 3)} | PS TB=${snapshot.psAvg.toFixed(1)} | κ TB=${snapshot.kappaAvg.toFixed(3)} | ℋ TB=${snapshot.hamiltonianAvg.toFixed(3)} (Δℋ ${formatSigned(snapshot.deltaHAvg, 3)}) | Độ rộng: ${snapshot.breadthUp} tăng / ${snapshot.breadthFlat} giữ / ${snapshot.breadthDown} giảm`,
+    ``,
+    `2. QUYẾT ĐỊNH & CHỈ SỐ CHÍNH (STATE VECTOR V1.1)`,
+    `- Policy: ${sv.policy}${sv.policyDowngraded ? ' (đã hạ về WAIT do Q_X < 0.4)' : ''}`,
+    `- Promotion Score (PS): ${sv.ps.toFixed(1)}/100`,
+    `- Risk-Energy (ℋ): ${sv.hamiltonian.toFixed(3)}`,
+    `- Stability (κ): ${sv.kappa.toFixed(3)} (κ_state=${sv.kState.toFixed(2)}, κ_F=${sv.kF.toFixed(2)})`,
+    `- Confidence (Conf): ${(sv.confidence * 100).toFixed(0)}%`,
+    ``,
+    `3. VỊ TRÍ & RỦI RO`,
+    `- x (vị trí biên): ${sv.x.toFixed(3)} (${sv.xBin})`,
+    `- Γ / Γ*: ${sv.gamma.toFixed(2)} / ${sv.gammaStar.toFixed(2)} (vol ${(sv.volAnn * 100).toFixed(1)}%, ${sv.gammaBin})`,
+    `- DD (sụt giảm từ đỉnh ${formatPrice(sv.peakRef)}): ${(sv.dd * 100).toFixed(2)}%`,
+    `- Biên quan sát [L, H]: ${formatPrice(sv.lowRef)} – ${formatPrice(sv.highRef)}`,
+    ``,
+    `4. MOMENTUM & XU HƯỚNG`,
+    `- M_dir / M: ${formatSigned(sv.mDir, 2)} / ${sv.m.toFixed(2)} (${sv.r20 !== null ? `r20 ${formatSigned(sv.r20 * 100, 1)}%` : 'proxy 24h'})`,
+    `- RSI*: ${sv.rsiStar.toFixed(2)}${sv.rsi14 !== null ? ` (RSI ${sv.rsi14.toFixed(1)})` : ' (proxy)'}`,
+    `- ADX*: ${sv.adxStar.toFixed(2)}${sv.adx14 !== null ? ` (ADX ${sv.adx14.toFixed(1)})` : ' (proxy)'}`,
+    `- ER (Kaufman n=10): ${sv.er.toFixed(2)}`,
+    `- T (trend dài): ${formatSigned(sv.t, 2)} (${sv.tBin})`,
+    ``,
+    `5. KHỚP LỆNH, BIÊN & ĐỘNG LỰC`,
+    `- LQ (log volume 24h): ${sv.lq.toFixed(3)}`,
+    `- S (spread ${(sv.spread * 10000).toFixed(1)} bps): ${sv.s.toFixed(3)}`,
+    `- BP / BP_dir: ${sv.bp.toFixed(2)} / ${formatSigned(sv.bpDir, 2)}`,
+    `- C / E: ${sv.c.toFixed(2)} / ${sv.e.toFixed(2)} (hội tụ ${sv.cBin} · giãn nở ${sv.eBin})`,
+    `- J (shock): ${sv.j.toFixed(2)} (${sv.jBin})`,
+    `- S_v (khả năng chịu đựng): ${sv.sv.toFixed(3)}`,
+    ``,
+    `6. CAPITAL FLOW & CHẤT LƯỢNG DỮ LIỆU`,
+    `- F_asset: ${formatSigned(sv.fAsset, 3)} | F_rel (so với F_mkt): ${formatSigned(sv.fRel, 3)}`,
+    `- Turnover (= LQ): ${sv.turnover.toFixed(3)}`,
+    `- F_impact / F_risk: ${sv.fImpact.toFixed(2)} / ${sv.fRisk.toFixed(2)}`,
+    `- Q_state / Q_X / Q_F: ${sv.qState.toFixed(2)} / ${sv.qX.toFixed(2)} / ${sv.qF.toFixed(2)}`,
+  ];
+
+  if (asset.summary || asset.megaLpRole || asset.a2aRole || asset.r2rRole || asset.contractRaw || asset.devAddress) {
+    lines.push(``, `7. HỒ SƠ KIẾN TRÚC (THE SECOND ECONOMY)`);
+    if (asset.summary) lines.push(`- Tóm lược: ${asset.summary}`);
+    if (asset.contractRaw) lines.push(`- Địa chỉ hợp đồng: ${asset.contractRaw}`);
+    if (asset.devAddress) lines.push(`- Địa chỉ nhà phát triển: ${asset.devAddress}`);
+    if (asset.megaLpRole) lines.push(`- Mega Liquidity Pool: ${asset.megaLpRole}`);
+    if (asset.a2aRole) lines.push(`- A2A Economy: ${asset.a2aRole}`);
+    if (asset.r2rRole) lines.push(`- R2R Economy: ${asset.r2rRole}`);
+    if (asset.referenceUrls && asset.referenceUrls.length > 0) {
+      lines.push(`- Nguồn tham chiếu: ${asset.referenceUrls.join(', ')}`);
+    }
+  }
+
+  lines.push(
+    ``,
+    `Câu hỏi gợi ý cho Agent: Dựa vào bộ chỉ số State Vector V1.1, bối cảnh thị trường và vai trò kiến trúc của ${asset.symbol} ở trên, hãy đánh giá vị thế hiện tại (cơ hội vs rủi ro), lý do Policy đang là ${sv.policy}, và các tín hiệu cần theo dõi tiếp theo.`
+  );
+
+  return lines.join('\n');
+}

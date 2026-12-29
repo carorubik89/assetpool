@@ -1,14 +1,16 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronUp } from 'lucide-react';
 import { MarketSnapshot, PolicyMode } from '../types/asset';
 import { formatSigned, getPolicyTone, getRegimeTone } from '../utils/stateVector';
 import { buildMarketNarrative } from '../utils/narrative';
+import { IndicatorSymbol } from './MathFormula';
 
 interface MarketSnapshotPanelProps {
   snapshot: MarketSnapshot;
+  onOpenGuide?: () => void;
 }
 
-export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
+export function MarketSnapshotPanel({ snapshot, onOpenGuide }: MarketSnapshotPanelProps) {
   const [expanded, setExpanded] = useState(false);
 
   const regimeTone = getRegimeTone(snapshot.regime);
@@ -57,8 +59,8 @@ export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
         {/* Core State Vector V1.1 Market Indices */}
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-x-5 gap-y-3 flex-grow lg:max-w-3xl">
           <div>
-            <span className="text-[11px] text-slate-500 block" title="Dòng vốn suy luận trung bình [-1, 1]">
-              F_mkt
+            <span className="text-[11px] text-slate-500 block">
+              <IndicatorSymbol id="F_MKT" />
             </span>
             <span className={`text-sm font-semibold font-mono tabular-nums ${fMktColor}`}>
               {formatSigned(snapshot.fMkt, 2)}
@@ -66,8 +68,10 @@ export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
           </div>
 
           <div>
-            <span className="text-[11px] text-slate-500 block" title="Entropy phân tán / mức tập trung dòng vốn dương">
-              H_F · F_conc
+            <span className="text-[11px] text-slate-500 flex items-baseline gap-1">
+              <IndicatorSymbol id="H_F" />
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <IndicatorSymbol id="F_CONC" />
             </span>
             <span className="text-sm font-semibold font-mono text-slate-900 tabular-nums">
               {snapshot.hF.toFixed(2)}
@@ -76,8 +80,8 @@ export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
           </div>
 
           <div>
-            <span className="text-[11px] text-slate-500 block" title="Cường độ thanh khoản TB (mean LQ)">
-              Turnover̄
+            <span className="text-[11px] text-slate-500 block">
+              <IndicatorSymbol id="TURNOVER_BAR" />
             </span>
             <span className="text-sm font-semibold font-mono text-slate-900 tabular-nums">
               {snapshot.turnoverAvg.toFixed(2)}
@@ -85,8 +89,10 @@ export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
           </div>
 
           <div>
-            <span className="text-[11px] text-slate-500 block" title="Độ ổn định tổng hợp κ̄ (κ_alloc)">
-              κ̄ · κ_alloc
+            <span className="text-[11px] text-slate-500 flex items-baseline gap-1">
+              <IndicatorSymbol id="KAPPA_BAR" />
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <IndicatorSymbol id="KAPPA_ALLOC" />
             </span>
             <span className="text-sm font-semibold font-mono text-slate-900 tabular-nums">
               {snapshot.kappaAvg.toFixed(2)}
@@ -95,8 +101,10 @@ export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
           </div>
 
           <div>
-            <span className="text-[11px] text-slate-500 block" title="Năng lượng rủi ro TB ℋ̄ & gia tốc Δℋ">
-              ℋ̄ · Δℋ
+            <span className="text-[11px] text-slate-500 flex items-baseline gap-1">
+              <IndicatorSymbol id="HAMILTONIAN_BAR" />
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <IndicatorSymbol id="DELTA_H" />
             </span>
             <span className="text-sm font-semibold font-mono text-slate-900 tabular-nums">
               {snapshot.hamiltonianAvg.toFixed(2)}
@@ -105,8 +113,10 @@ export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
           </div>
 
           <div>
-            <span className="text-[11px] text-slate-500 block" title="Điểm ưu tiên trung bình PS [0..100] & chất lượng Q_F">
-              PS̄ · Q_F
+            <span className="text-[11px] text-slate-500 flex items-baseline gap-1">
+              <IndicatorSymbol id="PS_BAR" />
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <IndicatorSymbol id="Q_F" />
             </span>
             <span className="text-sm font-semibold font-mono text-slate-900 tabular-nums">
               {snapshot.psAvg.toFixed(0)}
@@ -115,16 +125,29 @@ export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
           </div>
         </div>
 
-        {/* Expand toggle for detailed quality & policy breakdown */}
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          className="self-start lg:self-center inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer py-1"
-        >
-          <span>{expanded ? 'Thu gọn' : 'Chi tiết'}</span>
-          {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-        </button>
+        {/* Actions: Guide button + Expand toggle */}
+        <div className="self-start lg:self-center flex items-center gap-2 shrink-0">
+          {onOpenGuide && (
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              title="Giải thích chỉ số & công thức KaTeX"
+              aria-label="Mở giải thích chỉ số và công thức KaTeX"
+              className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap cursor-pointer py-1"
+          >
+            <span>{expanded ? 'Thu gọn' : 'Chi tiết'}</span>
+            {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
       </div>
 
       {/* Cohesive Plain-Language Market Summary Sentence */}
@@ -138,12 +161,17 @@ export function MarketSnapshotPanel({ snapshot }: MarketSnapshotPanelProps) {
       {expanded && (
         <div className="px-5 py-4 border-t border-slate-100 bg-slate-50/70 grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
           <div className="space-y-1.5">
-            <span className="font-semibold text-slate-700 block">Chất lượng dòng vốn (Q_F)</span>
+            <span className="font-semibold text-slate-700 inline-flex items-baseline gap-1">
+              <span>Chất lượng dòng vốn</span>
+              <span>(</span>
+              <IndicatorSymbol id="Q_F" />
+              <span>)</span>
+            </span>
             <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono tabular-nums text-slate-600">
-              <span>Q_coverage: <strong className="text-slate-900">{snapshot.qCoverage.toFixed(2)}</strong></span>
-              <span>Q_freshness: <strong className="text-slate-900">{snapshot.qFreshness.toFixed(2)}</strong></span>
-              <span>Q_consistency: <strong className="text-slate-900">{snapshot.qConsistency.toFixed(2)}</strong></span>
-              <span>Q_source: <strong className="text-slate-900">{snapshot.qSource.toFixed(2)}</strong></span>
+              <span><IndicatorSymbol id="Q_COVERAGE" />: <strong className="text-slate-900">{snapshot.qCoverage.toFixed(2)}</strong></span>
+              <span><IndicatorSymbol id="Q_FRESHNESS" />: <strong className="text-slate-900">{snapshot.qFreshness.toFixed(2)}</strong></span>
+              <span><IndicatorSymbol id="Q_CONSISTENCY" />: <strong className="text-slate-900">{snapshot.qConsistency.toFixed(2)}</strong></span>
+              <span><IndicatorSymbol id="Q_SOURCE" />: <strong className="text-slate-900">{snapshot.qSource.toFixed(2)}</strong></span>
             </div>
             <p className="text-[11px] text-slate-500 pt-1">
               Dữ liệu lịch sử sâu (≥20 nến ngày): {snapshot.deepCount}/{snapshot.universeCount} mã.

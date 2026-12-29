@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Copy,
   ExternalLink,
@@ -8,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { ResolvedAssetTrajectory } from '../types/trajectory';
+import { IndicatorSymbol, MathFormula } from './MathFormula';
 import {
   SphereNode,
   computeAssetBaseCoords,
@@ -45,6 +47,7 @@ export interface TrajectoryPanelProps {
   onSelectNeighbor: (assetId: string) => void;
   onOpenFullDetail: (assetId: string) => void;
   onRefreshWeekly: () => void;
+  onOpenGuide?: () => void;
 }
 
 function formatWeekDate(ts: number): string {
@@ -81,6 +84,7 @@ export function TrajectoryPanel({
   onSelectNeighbor,
   onOpenFullDetail,
   onRefreshWeekly,
+  onOpenGuide,
 }: TrajectoryPanelProps) {
   const [copied, setCopied] = useState(false);
 
@@ -351,25 +355,33 @@ export function TrajectoryPanel({
 
           <div className="grid grid-cols-4 gap-1.5 rounded-lg bg-slate-900/85 border border-slate-800 p-2 font-mono text-[11px] tabular-nums">
             <div>
-              <span className="block text-[9px] text-slate-500">ΔX</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_X" />
+              </span>
               <span className={trajectory.deltaX > 0 ? 'text-emerald-400' : trajectory.deltaX < 0 ? 'text-rose-400' : 'text-slate-300'}>
                 {signed(trajectory.deltaX)}
               </span>
             </div>
             <div>
-              <span className="block text-[9px] text-slate-500">ΔY</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_Y" />
+              </span>
               <span className={trajectory.deltaY > 0 ? 'text-emerald-400' : trajectory.deltaY < 0 ? 'text-rose-400' : 'text-slate-300'}>
                 {signed(trajectory.deltaY)}
               </span>
             </div>
             <div>
-              <span className="block text-[9px] text-slate-500">ΔZ</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_Z" />
+              </span>
               <span className={trajectory.deltaZ > 0 ? 'text-emerald-400' : trajectory.deltaZ < 0 ? 'text-rose-400' : 'text-slate-300'}>
                 {signed(trajectory.deltaZ)}
               </span>
             </div>
             <div>
-              <span className="block text-[9px] text-slate-500">ΔPS</span>
+              <span className="block text-[10px] text-slate-400">
+                <IndicatorSymbol id="DELTA_PS" />
+              </span>
               <span className={trajectory.deltaPs > 0 ? 'text-emerald-400' : trajectory.deltaPs < 0 ? 'text-rose-400' : 'text-slate-300'}>
                 {signed(trajectory.deltaPs, 1)}
               </span>
@@ -379,12 +391,18 @@ export function TrajectoryPanel({
 
         {/* 3. Why this sphere is at [X, Y, Z] */}
         <section className="space-y-1.5 border-t border-slate-800 pt-3">
-          <h4 className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
-            Cấu trúc tọa độ [{node.col}, {node.layer}, {node.row}]
+          <h4
+            title="Tọa độ hình học State — không phải giá USD."
+            className="text-[10px] uppercase tracking-wider font-semibold text-slate-400 flex items-center gap-1.5"
+          >
+            <span>Cấu trúc tọa độ</span>
+            <MathFormula tex={`[${node.col},\\,${node.layer},\\,${node.row}]`} className="text-slate-200 normal-case" />
           </h4>
           <ul className="space-y-1.5 text-[11px] leading-relaxed text-slate-300">
             <li>
-              <strong className="text-sky-300 font-mono">X={node.col}:</strong>{' '}
+              <strong className="text-sky-300 font-mono">
+                <MathFormula tex={`X=${node.col}`} />:
+              </strong>{' '}
               Thuộc {anchor.label}, lệch{' '}
               <span className="font-mono tabular-nums text-slate-100">
                 {signed(coordsExplain.trendOffsetCol, 1)} ô
@@ -392,23 +410,27 @@ export function TrajectoryPanel({
               theo biến động giá ({formatChangePercent(node.asset.change24h)}).
             </li>
             <li>
-              <strong className="text-emerald-300 font-mono">Y={node.layer}:</strong>{' '}
+              <strong className="text-emerald-300 font-mono">
+                <MathFormula tex={`Y=${node.layer}`} />:
+              </strong>{' '}
               Chất lượng{' '}
               <span className="font-mono tabular-nums text-slate-100">
-                PS={node.asset.sv.ps.toFixed(1)}
+                <IndicatorSymbol id="PS" />={node.asset.sv.ps.toFixed(1)}
               </span>{' '}
               & ổn định{' '}
               <span className="font-mono tabular-nums text-slate-100">
-                κ={node.asset.sv.kappa.toFixed(2)}
+                <IndicatorSymbol id="KAPPA" />={node.asset.sv.kappa.toFixed(2)}
               </span>{' '}
               ({deltaPsVsMarket >= 0 ? 'cao hơn' : 'thấp hơn'} TB thị trường{' '}
               <span className="font-mono tabular-nums">{signed(deltaPsVsMarket, 1)}</span>).
             </li>
             <li>
-              <strong className="text-indigo-300 font-mono">Z={node.row}:</strong>{' '}
+              <strong className="text-indigo-300 font-mono">
+                <MathFormula tex={`Z=${node.row}`} />:
+              </strong>{' '}
               Động lượng{' '}
               <span className="font-mono tabular-nums text-slate-100">
-                M_dir={signed(node.asset.sv.mDir, 2)}
+                <IndicatorSymbol id="M_DIR" />={signed(node.asset.sv.mDir, 2)}
               </span>{' '}
               (dịch{' '}
               <span className="font-mono tabular-nums text-slate-100">
@@ -417,6 +439,9 @@ export function TrajectoryPanel({
               ). Bán kính tỉ lệ log thanh khoản ({node.asset.liquidity24h}).
             </li>
           </ul>
+          <p className="text-[10px] text-slate-400 pt-0.5">
+            Tọa độ là vị trí cấu hình nội tại, không phải giá USD; giúp nhìn nhanh sự cân bằng giữa chất lượng và động lượng.
+          </p>
         </section>
 
         {/* 4. Relative Correlation with Market & Nearest Spheres */}
@@ -427,7 +452,7 @@ export function TrajectoryPanel({
 
           <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px] tabular-nums text-slate-300">
             <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2">
-              <span className="block text-[9px] text-slate-500">Hạng PS</span>
+              <span className="block text-[9px] text-slate-500">Hạng <IndicatorSymbol id="PS" /></span>
               <span className="text-slate-100 font-semibold">#{psRank}</span>/{totalAssets}
             </div>
             <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2">
@@ -435,7 +460,9 @@ export function TrajectoryPanel({
               <span className="text-slate-100 font-semibold">#{liqRank}</span>/{totalAssets}
             </div>
             <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2">
-              <span className="block text-[9px] text-slate-500">F vs TB</span>
+              <span className="block text-[9px] text-slate-400">
+                F vs TB (<IndicatorSymbol id="F_REL" />)
+              </span>
               <span className={deltaFlowVsMarket >= 0 ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
                 {signed(deltaFlowVsMarket, 2)}
               </span>
@@ -534,7 +561,7 @@ export function TrajectoryPanel({
         </section>
       </div>
 
-      {/* Footer CTA to reuse existing full AssetDetailModal */}
+      {/* Footer CTA + Admin Handbook PDF link */}
       <div className="px-4 py-2.5 border-t border-slate-800 bg-[#050911] shrink-0 flex items-center gap-2">
         <button
           type="button"
@@ -544,6 +571,17 @@ export function TrajectoryPanel({
           <span>Xem hồ sơ State Vector & CSV</span>
           <ExternalLink className="w-3.5 h-3.5" />
         </button>
+        {onOpenGuide && (
+          <button
+            type="button"
+            onClick={onOpenGuide}
+            title="Mở hướng dẫn giải thích chỉ số (KaTeX)"
+            aria-label="Mở hướng dẫn giải thích chỉ số"
+            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
     </aside>
   );

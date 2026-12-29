@@ -1,30 +1,32 @@
-import { useEffect } from 'react';
-import { ExternalLink, X } from 'lucide-react';
+import { ReactNode, useEffect, useState } from 'react';
+import { BookOpen, Check, Copy, ExternalLink, X } from 'lucide-react';
 import { EnrichedAsset, MarketSnapshot } from '../types/asset';
-import { formatChangePercent, formatPriceUsd } from '../utils/formatters';
-import { buildAssetNarrative } from '../utils/narrative';
+import { copyToClipboard, formatChangePercent, formatPriceUsd } from '../utils/formatters';
+import { buildAssetAgentReport, buildAssetNarrative } from '../utils/narrative';
 import { formatSigned, getPolicyTone } from '../utils/stateVector';
 import { AssetLogo } from './AssetLogo';
+import { IndicatorSymbol } from './MathFormula';
 
 interface AssetDetailModalProps {
   asset: EnrichedAsset | null;
   marketSnapshot: MarketSnapshot;
   onClose: () => void;
+  onOpenGuide?: () => void;
 }
 
 interface MetricRowProps {
-  label: string;
+  label: ReactNode;
   value: string;
-  note?: string;
+  note?: ReactNode;
   valueClass?: string;
 }
 
 function MetricRow({ label, value, note, valueClass = 'text-slate-900' }: MetricRowProps) {
   return (
     <div className="flex items-baseline justify-between gap-2 py-1.5 border-b border-slate-100 last:border-b-0">
-      <div className="min-w-0">
-        <span className="text-xs font-mono text-slate-700">{label}</span>
-        {note && <span className="text-[11px] text-slate-400 ml-1.5">{note}</span>}
+      <div className="min-w-0 flex items-baseline flex-wrap gap-x-1.5">
+        <span className="text-xs font-mono text-slate-700 inline-flex items-baseline gap-1">{label}</span>
+        {note && <span className="text-[11px] text-slate-400 inline-flex items-baseline gap-1">{note}</span>}
       </div>
       <span className={`text-xs font-mono font-semibold tabular-nums shrink-0 ${valueClass}`}>
         {value}
@@ -33,7 +35,13 @@ function MetricRow({ label, value, note, valueClass = 'text-slate-900' }: Metric
   );
 }
 
-export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetailModalProps) {
+export function AssetDetailModal({ asset, marketSnapshot, onClose, onOpenGuide }: AssetDetailModalProps) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [asset?.id]);
+
   useEffect(() => {
     if (!asset) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -44,6 +52,15 @@ export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetail
   }, [asset, onClose]);
 
   if (!asset) return null;
+
+  const handleCopyReport = async () => {
+    const report = buildAssetAgentReport(asset, marketSnapshot, formatPriceUsd, formatChangePercent);
+    const ok = await copyToClipboard(report);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    }
+  };
 
   const { sv } = asset;
   const policyTone = getPolicyTone(sv.policy);
@@ -86,14 +103,40 @@ export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetail
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng chi tiết chỉ số"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleCopyReport()}
+              title={copied ? 'Đã sao chép chi tiết!' : 'Sao chép toàn bộ nội dung chi tiết để hỏi Agent'}
+              aria-label={`Sao chép toàn bộ nội dung chi tiết của ${asset.symbol} để hỏi Agent`}
+              className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                copied
+                  ? 'text-emerald-700 bg-emerald-50'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+            </button>
+            {onOpenGuide && (
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                title="Giải thích chỉ số & công thức KaTeX"
+                aria-label="Mở giải thích chỉ số và công thức KaTeX"
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng chi tiết chỉ số"
+              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -106,30 +149,43 @@ export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetail
                 {sv.policy}
               </span>
               {sv.policyDowngraded && (
-                <span className="text-[10px] text-amber-700 block">Hạ về WAIT (Q_X &lt; 0.4)</span>
+                <span className="text-[10px] text-amber-700 inline-flex items-baseline gap-0.5">
+                  Hạ về WAIT (<IndicatorSymbol id="Q_X" /> &lt; 0.4)
+                </span>
               )}
             </div>
             <div>
-              <span className="text-[11px] text-slate-500 block">Promotion Score</span>
-              <span className="text-base font-semibold font-mono text-slate-900 tabular-nums">
+              <span className="text-[11px] text-slate-500 inline-flex items-baseline gap-1">
+                <span>Promotion</span>
+                <IndicatorSymbol id="PS" />
+              </span>
+              <span className="text-base font-semibold font-mono text-slate-900 tabular-nums block">
                 {sv.ps.toFixed(1)}<span className="text-xs text-slate-400 font-normal">/100</span>
               </span>
             </div>
             <div>
-              <span className="text-[11px] text-slate-500 block">Risk-Energy ℋ</span>
-              <span className={`text-base font-semibold font-mono tabular-nums ${hClass}`}>
+              <span className="text-[11px] text-slate-500 inline-flex items-baseline gap-1">
+                <span>Risk-Energy</span>
+                <IndicatorSymbol id="HAMILTONIAN" />
+              </span>
+              <span className={`text-base font-semibold font-mono tabular-nums block ${hClass}`}>
                 {sv.hamiltonian.toFixed(3)}
               </span>
             </div>
             <div>
-              <span className="text-[11px] text-slate-500 block">Stability κ</span>
-              <span className="text-base font-semibold font-mono text-slate-900 tabular-nums">
+              <span className="text-[11px] text-slate-500 inline-flex items-baseline gap-1">
+                <span>Stability</span>
+                <IndicatorSymbol id="KAPPA" />
+              </span>
+              <span className="text-base font-semibold font-mono text-slate-900 tabular-nums block">
                 {sv.kappa.toFixed(3)}
               </span>
             </div>
             <div>
-              <span className="text-[11px] text-slate-500 block">Confidence</span>
-              <span className="text-base font-semibold font-mono text-slate-900 tabular-nums">
+              <span className="text-[11px] text-slate-500 block">
+                <IndicatorSymbol id="CONF" />
+              </span>
+              <span className="text-base font-semibold font-mono text-slate-900 tabular-nums block">
                 {(sv.confidence * 100).toFixed(0)}%
               </span>
             </div>
@@ -147,15 +203,15 @@ export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetail
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
                 Vị trí & Rủi ro ({sv.windowLabel})
               </h3>
-              <MetricRow label="x" note={`vị trí biên · ${sv.xBin}`} value={sv.x.toFixed(3)} />
+              <MetricRow label={<IndicatorSymbol id="X_RANGE" />} note={`vị trí biên · ${sv.xBin}`} value={sv.x.toFixed(3)} />
               <MetricRow
-                label="Γ / Γ*"
+                label={<><IndicatorSymbol id="GAMMA" /><span className="text-slate-300">/</span><IndicatorSymbol id="GAMMA_STAR" /></>}
                 note={`vol ${(sv.volAnn * 100).toFixed(1)}% · ${sv.gammaBin}`}
                 value={`${sv.gamma.toFixed(2)} / ${sv.gammaStar.toFixed(2)}`}
               />
-              <MetricRow label="DD" note={`từ đỉnh ${formatPriceUsd(sv.peakRef)}`} value={`${(sv.dd * 100).toFixed(2)}%`} />
+              <MetricRow label={<IndicatorSymbol id="DD" />} note={`từ đỉnh ${formatPriceUsd(sv.peakRef)}`} value={`${(sv.dd * 100).toFixed(2)}%`} />
               <MetricRow
-                label="[L, H]"
+                label={<IndicatorSymbol id="RANGE_LH" />}
                 note="vùng quan sát"
                 value={`${formatPriceUsd(sv.lowRef)} – ${formatPriceUsd(sv.highRef)}`}
               />
@@ -167,23 +223,23 @@ export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetail
                 Momentum & Xu hướng
               </h3>
               <MetricRow
-                label="M_dir / M"
+                label={<><IndicatorSymbol id="M_DIR" /><span className="text-slate-300">/</span><IndicatorSymbol id="M_MAG" /></>}
                 note={sv.r20 !== null ? `r20 ${formatSigned(sv.r20 * 100, 1)}%` : 'proxy 24h'}
                 value={`${formatSigned(sv.mDir, 2)} / ${sv.m.toFixed(2)}`}
               />
               <MetricRow
-                label="RSI*"
+                label={<IndicatorSymbol id="RSI_STAR" />}
                 note={sv.rsi14 !== null ? `RSI ${sv.rsi14.toFixed(1)}` : 'proxy'}
                 value={sv.rsiStar.toFixed(2)}
               />
               <MetricRow
-                label="ADX*"
+                label={<IndicatorSymbol id="ADX_STAR" />}
                 note={sv.adx14 !== null ? `ADX ${sv.adx14.toFixed(1)}` : 'proxy'}
                 value={sv.adxStar.toFixed(2)}
               />
-              <MetricRow label="ER" note="Kaufman n=10" value={sv.er.toFixed(2)} />
+              <MetricRow label={<IndicatorSymbol id="ER" />} note="Kaufman n=10" value={sv.er.toFixed(2)} />
               <MetricRow
-                label="T"
+                label={<IndicatorSymbol id="TREND_T" />}
                 note={`trend dài · ${sv.tBin}`}
                 value={formatSigned(sv.t, 2)}
               />
@@ -194,25 +250,29 @@ export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetail
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
                 Khớp lệnh, Biên & Động lực
               </h3>
-              <MetricRow label="LQ" note="log volume 24h" value={sv.lq.toFixed(3)} />
+              <MetricRow label={<IndicatorSymbol id="LQ" />} note="log volume 24h" value={sv.lq.toFixed(3)} />
               <MetricRow
-                label="S"
+                label={<IndicatorSymbol id="SPREAD_S" />}
                 note={`spread ${(sv.spread * 10000).toFixed(1)} bps`}
                 value={sv.s.toFixed(3)}
               />
               <MetricRow
-                label="BP / BP_dir"
+                label={<><IndicatorSymbol id="BP" /><span className="text-slate-300">/</span><IndicatorSymbol id="BP_DIR" /></>}
                 note="áp lực biên"
                 value={`${sv.bp.toFixed(2)} / ${formatSigned(sv.bpDir, 2)}`}
               />
-              <MetricRow label="C / E" note={`hội tụ (${sv.cBin}) · giãn nở (${sv.eBin})`} value={`${sv.c.toFixed(2)} / ${sv.e.toFixed(2)}`} />
               <MetricRow
-                label="J"
+                label={<><IndicatorSymbol id="CONVERGENCE_C" /><span className="text-slate-300">/</span><IndicatorSymbol id="EXPANSION_E" /></>}
+                note={`hội tụ (${sv.cBin}) · giãn nở (${sv.eBin})`}
+                value={`${sv.c.toFixed(2)} / ${sv.e.toFixed(2)}`}
+              />
+              <MetricRow
+                label={<IndicatorSymbol id="SHOCK_J" />}
                 note={`shock · ${sv.jBin}`}
                 value={sv.j.toFixed(2)}
                 valueClass={sv.j > 0.6 ? 'text-rose-700' : 'text-slate-900'}
               />
-              <MetricRow label="S_v" note="khả năng chịu đựng" value={sv.sv.toFixed(3)} />
+              <MetricRow label={<IndicatorSymbol id="S_V" />} note="khả năng chịu đựng" value={sv.sv.toFixed(3)} />
             </div>
 
             {/* Block 3 & 4 Capital Flow & Quality */}
@@ -221,21 +281,37 @@ export function AssetDetailModal({ asset, marketSnapshot, onClose }: AssetDetail
                 Capital Flow & Chất lượng
               </h3>
               <MetricRow
-                label="F_asset"
+                label={<IndicatorSymbol id="F_ASSET" />}
                 note="dòng vốn suy luận"
                 value={formatSigned(sv.fAsset, 3)}
                 valueClass={fAssetClass}
               />
               <MetricRow
-                label="F_rel"
-                note="so với F_mkt"
+                label={<IndicatorSymbol id="F_REL" />}
+                note={<>so với <IndicatorSymbol id="F_MKT" /></>}
                 value={formatSigned(sv.fRel, 3)}
                 valueClass={fRelClass}
               />
-              <MetricRow label="Turnover" note="cường độ (= LQ)" value={sv.turnover.toFixed(3)} />
-              <MetricRow label="F_impact / F_risk" note="spread · flow×shock" value={`${sv.fImpact.toFixed(2)} / ${sv.fRisk.toFixed(2)}`} />
-              <MetricRow label="κ_state / κ_F" note="vận tốc · cấu trúc flow" value={`${sv.kState.toFixed(2)} / ${sv.kF.toFixed(2)}`} />
-              <MetricRow label="Q_state / Q_X" note={`Q_F ${sv.qF.toFixed(2)}`} value={`${sv.qState.toFixed(2)} / ${sv.qX.toFixed(2)}`} />
+              <MetricRow
+                label={<IndicatorSymbol id="TURNOVER" />}
+                note={<>cường độ (= <IndicatorSymbol id="LQ" />)</>}
+                value={sv.turnover.toFixed(3)}
+              />
+              <MetricRow
+                label={<><IndicatorSymbol id="F_IMPACT" /><span className="text-slate-300">/</span><IndicatorSymbol id="F_RISK" /></>}
+                note="spread · flow×shock"
+                value={`${sv.fImpact.toFixed(2)} / ${sv.fRisk.toFixed(2)}`}
+              />
+              <MetricRow
+                label={<><IndicatorSymbol id="KAPPA_STATE" /><span className="text-slate-300">/</span><IndicatorSymbol id="KAPPA_F" /></>}
+                note="vận tốc · cấu trúc flow"
+                value={`${sv.kState.toFixed(2)} / ${sv.kF.toFixed(2)}`}
+              />
+              <MetricRow
+                label={<><IndicatorSymbol id="Q_STATE" /><span className="text-slate-300">/</span><IndicatorSymbol id="Q_X" /></>}
+                note={<><IndicatorSymbol id="Q_F" /> {sv.qF.toFixed(2)}</>}
+                value={`${sv.qState.toFixed(2)} / ${sv.qX.toFixed(2)}`}
+              />
             </div>
           </div>
 

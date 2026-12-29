@@ -4,7 +4,7 @@ import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Box, ChevronDown, ChevronUp, Crosshair, Orbit, PanelRightOpen, RotateCcw, Search, Tag, Waypoints, X } from 'lucide-react';
+import { BookOpen, Box, ChevronDown, ChevronUp, Crosshair, Orbit, PanelRightOpen, RotateCcw, Search, Tag, Waypoints, X } from 'lucide-react';
 import { AssetCategory, AssetTrend, EnrichedAsset } from '../types/asset';
 import {
   TREND_COLORS,
@@ -36,6 +36,7 @@ import {
   cellToWorld,
 } from './CaroRubikGrid';
 import { ConstellationPanel } from './ConstellationPanel';
+import { IndicatorGuideModal } from './IndicatorGuideModal';
 import { NeighborCorrelation, TrajectoryPanel } from './TrajectoryPanel';
 
 export interface DarkGeometryViewProps {
@@ -45,8 +46,58 @@ export interface DarkGeometryViewProps {
   onOpenDetail: (assetId: string) => void;
 }
 
-type CategoryFilter = 'ALL' | AssetCategory;
 type HighlightMetric = 'ps' | 'liquidity';
+
+const CATEGORY_ORDER: AssetCategory[] = [
+  AssetCategory.CRYPTO,
+  AssetCategory.DEFI,
+  AssetCategory.TRADFI,
+];
+
+const SUB_CLUSTER_THEME: Record<
+  AssetCategory,
+  {
+    label: string;
+    start: string;
+    mid: string;
+    end: string;
+    dot: string;
+    labelBg: string;
+    labelBorder: string;
+    labelText: string;
+  }
+> = {
+  [AssetCategory.CRYPTO]: {
+    label: 'Crypto',
+    start: '#0369a1',
+    mid: '#38bdf8',
+    end: '#bae6fd',
+    dot: '#38bdf8',
+    labelBg: 'rgba(8, 28, 48, 0.94)',
+    labelBorder: 'rgba(56, 189, 248, 0.85)',
+    labelText: '#bae6fd',
+  },
+  [AssetCategory.DEFI]: {
+    label: 'DeFi',
+    start: '#6d28d9',
+    mid: '#a78bfa',
+    end: '#ddd6fe',
+    dot: '#a78bfa',
+    labelBg: 'rgba(29, 16, 56, 0.94)',
+    labelBorder: 'rgba(167, 139, 250, 0.85)',
+    labelText: '#ddd6fe',
+  },
+  [AssetCategory.TRADFI]: {
+    label: 'TradFi',
+    start: '#0f766e',
+    mid: '#2dd4bf',
+    end: '#99f6e4',
+    dot: '#2dd4bf',
+    labelBg: 'rgba(8, 36, 35, 0.94)',
+    labelBorder: 'rgba(45, 212, 191, 0.85)',
+    labelText: '#99f6e4',
+  },
+};
 
 const DEFAULT_CAMERA_POS = new THREE.Vector3(74, 48, 92);
 const DEFAULT_CAMERA_TARGET = new THREE.Vector3(0, 0, 0);
@@ -778,6 +829,171 @@ function ConstellationTrail3D({
   );
 }
 
+interface SubClusterTrajectoryItem {
+  category: AssetCategory;
+  nodes: SphereNode[];
+  trajectory: ResolvedConstellationTrajectory;
+}
+
+/** Slim 3D trajectory ribbon & live beacon for a single category sub-cluster (Crypto / DeFi / TradFi) */
+function SubClusterTrail3D({
+  category,
+  nodes,
+  trajectory,
+  reducedMotion,
+}: SubClusterTrajectoryItem & { reducedMotion: boolean }) {
+  const theme = SUB_CLUSTER_THEME[category];
+  const beaconRef = useRef<THREE.Group | null>(null);
+
+  const liveWorld = useMemo(() => {
+    if (nodes.length === 0) return new THREE.Vector3(0, 0, 0);
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (const n of nodes) {
+      sx += n.x;
+      sy += n.y;
+      sz += n.z;
+    }
+    const inv = 1 / nodes.length;
+    return new THREE.Vector3(sx * inv, sy * inv, sz * inv);
+  }, [nodes]);
+
+  const worldPoints = useMemo(() => {
+    const pts = trajectory.points.map(
+      (pt) => new THREE.Vector3(cellToWorld(pt.col), cellToWorld(pt.layer), cellToWorld(pt.row))
+    );
+    if (pts.length > 0 && nodes.length > 0) {
+      pts[pts.length - 1].copy(liveWorld);
+    }
+    return pts;
+  }, [trajectory.points, nodes.length, liveWorld]);
+
+  const tubeGeometry = useMemo(() => {
+    if (worldPoints.length < 2) return null;
+    const curve = new THREE.CatmullRomCurve3(worldPoints, false, 'catmullrom', 0.32);
+    const tubularSegments = Math.max(24, worldPoints.length * 6);
+    const geo = new THREE.TubeGeometry(curve, tubularSegments, 0.145, 8, false);
+    const posAttr = geo.attributes.position;
+    const count = posAttr.count;
+    const colors = new Float32Array(count * 3);
+    const startCol = new THREE.Color(theme.start);
+    const midCol = new THREE.Color(theme.mid);
+    const endCol = new THREE.Color(theme.end);
+    const c = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const segIdx = Math.floor(i / 9);
+      const t = Math.min(1, Math.max(0, segIdx / tubularSegments));
+      if (t < 0.5) {
+        c.copy(startCol).lerp(midCol, t * 2);
+      } else {
+        c.copy(midCol).lerp(endCol, (t - 0.5) * 2);
+      }
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return geo;
+  }, [worldPoints, theme.start, theme.mid, theme.end]);
+
+  const beadGeometry = useMemo(() => new THREE.SphereGeometry(0.21, 10, 8), []);
+
+  useEffect(() => {
+    return () => {
+      tubeGeometry?.dispose();
+    };
+  }, [tubeGeometry]);
+
+  useEffect(() => {
+    return () => {
+      beadGeometry.dispose();
+    };
+  }, [beadGeometry]);
+
+  useFrame(({ clock }) => {
+    if (!beaconRef.current || reducedMotion) return;
+    const pulse = 1 + Math.sin(clock.getElapsedTime() * 2.1 + worldPoints.length) * 0.09;
+    beaconRef.current.scale.setScalar(pulse);
+  });
+
+  if (nodes.length === 0 || trajectory.points.length === 0) return null;
+  const latestPt = trajectory.points[trajectory.points.length - 1];
+
+  return (
+    <group name={`sub_cluster_trail_${category}`}>
+      {tubeGeometry && (
+        <mesh geometry={tubeGeometry} renderOrder={5}>
+          <meshBasicMaterial
+            vertexColors
+            transparent
+            opacity={0.9}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+
+      {worldPoints.length >= 2 &&
+        worldPoints.slice(0, -1).map((pt, idx) => {
+          const progress = idx / Math.max(1, worldPoints.length - 1);
+          return (
+            <mesh
+              key={`sub-bead-${category}-${idx}`}
+              geometry={beadGeometry}
+              position={[pt.x, pt.y, pt.z]}
+              renderOrder={5}
+            >
+              <meshBasicMaterial
+                color={idx === 0 ? theme.start : theme.mid}
+                transparent
+                opacity={0.38 + progress * 0.5}
+                depthWrite={false}
+              />
+            </mesh>
+          );
+        })}
+
+      <group ref={beaconRef} position={[liveWorld.x, liveWorld.y, liveWorld.z]}>
+        <mesh renderOrder={6}>
+          <sphereGeometry args={[0.62, 18, 14]} />
+          <meshBasicMaterial color={theme.end} />
+        </mesh>
+        <mesh renderOrder={5}>
+          <sphereGeometry args={[1.18, 16, 12]} />
+          <meshBasicMaterial
+            color={theme.mid}
+            transparent
+            opacity={0.28}
+            depthWrite={false}
+          />
+        </mesh>
+        <mesh rotation={[Math.PI / 2, 0, 0]} renderOrder={5}>
+          <ringGeometry args={[1.3, 1.56, 40]} />
+          <meshBasicMaterial
+            color={theme.dot}
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.85}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+
+      <LabelSprite
+        text={`${theme.label} [${latestPt.col},${latestPt.layer},${latestPt.row}]`}
+        position={[liveWorld.x, liveWorld.y + 2.55, liveWorld.z]}
+        bg={theme.labelBg}
+        border={theme.labelBorder}
+        color={theme.labelText}
+        height={1.9}
+        renderOrder={24}
+      />
+    </group>
+  );
+}
+
 /** Single-draw-call slim 3D trajectories for ALL visible assets simultaneously */
 function AllAssetTrails3D({
   nodes,
@@ -1109,6 +1325,8 @@ interface DarkGeometrySceneProps {
   activeNeighbors: NeighborCorrelation[];
   showConstellation: boolean;
   showAllTrajectories: boolean;
+  showSubClusterTrails: boolean;
+  subClusterTrajectories: SubClusterTrajectoryItem[];
   allTrajectoriesById: Map<string, ResolvedAssetTrajectory>;
   constellationTrajectory: ResolvedConstellationTrajectory;
   showAllLabels: boolean;
@@ -1133,6 +1351,8 @@ function DarkGeometryScene({
   activeNeighbors,
   showConstellation,
   showAllTrajectories,
+  showSubClusterTrails,
+  subClusterTrajectories,
   allTrajectoriesById,
   constellationTrajectory,
   showAllLabels,
@@ -1224,6 +1444,16 @@ function DarkGeometryScene({
       {selectedNode && activeNeighbors.length > 0 && (
         <NeighborCorrelationBeams node={selectedNode} neighbors={activeNeighbors} />
       )}
+      {showSubClusterTrails &&
+        subClusterTrajectories.map((item) => (
+          <SubClusterTrail3D
+            key={item.category}
+            category={item.category}
+            nodes={item.nodes}
+            trajectory={item.trajectory}
+            reducedMotion={reducedMotion}
+          />
+        ))}
       {showConstellation && (
         <ConstellationTrail3D
           trajectory={constellationTrajectory}
@@ -1299,7 +1529,13 @@ export function DarkGeometryView({
   const [showAllLabels, setShowAllLabels] = useState(false);
   const [showInteriorGrid, setShowInteriorGrid] = useState(true);
   const [subdivisions, setSubdivisions] = useState<CubeSubdivision>(8);
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
+  const [enabledCategories, setEnabledCategories] = useState<Record<AssetCategory, boolean>>({
+    [AssetCategory.CRYPTO]: true,
+    [AssetCategory.DEFI]: true,
+    [AssetCategory.TRADFI]: true,
+  });
+  const [showSubClusterTrails, setShowSubClusterTrails] = useState(false);
+  const [showIndicatorGuide, setShowIndicatorGuide] = useState(false);
   const [deepDataOnly, setDeepDataOnly] = useState(false);
   const [highlightMetric, setHighlightMetric] = useState<HighlightMetric>('ps');
   const [dockExpanded, setDockExpanded] = useState(true);
@@ -1410,25 +1646,44 @@ export function DarkGeometryView({
     }
   }, [nodes, historyFile, triggerWeeklySync]);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<AssetCategory, number> = {
+      [AssetCategory.CRYPTO]: 0,
+      [AssetCategory.DEFI]: 0,
+      [AssetCategory.TRADFI]: 0,
+    };
+    for (const node of nodes) {
+      counts[node.asset.category] += 1;
+    }
+    return counts;
+  }, [nodes]);
+
+  const activeUniverseNodes = useMemo(
+    () => nodes.filter((node) => enabledCategories[node.asset.category]),
+    [nodes, enabledCategories]
+  );
+
   const visibleIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const node of nodes) {
-      if (categoryFilter !== 'ALL' && node.asset.category !== categoryFilter) continue;
+    for (const node of activeUniverseNodes) {
       if (deepDataOnly && !node.asset.sv.isDeepData) continue;
       ids.add(node.asset.id);
     }
     return ids;
-  }, [nodes, categoryFilter, deepDataOnly]);
+  }, [activeUniverseNodes, deepDataOnly]);
 
   const activeNode = useMemo(() => {
     const targetId = hoveredAssetId ?? selectedAssetId;
     if (!targetId) return null;
-    return nodes.find((n) => n.asset.id === targetId) ?? null;
-  }, [nodes, hoveredAssetId, selectedAssetId]);
+    return activeUniverseNodes.find((n) => n.asset.id === targetId) ?? null;
+  }, [activeUniverseNodes, hoveredAssetId, selectedAssetId]);
 
   const selectedNode = useMemo(
-    () => (selectedAssetId ? nodes.find((n) => n.asset.id === selectedAssetId) ?? null : null),
-    [nodes, selectedAssetId]
+    () =>
+      selectedAssetId
+        ? activeUniverseNodes.find((n) => n.asset.id === selectedAssetId) ?? null
+        : null,
+    [activeUniverseNodes, selectedAssetId]
   );
 
   const activeTrajectory = useMemo(() => {
@@ -1438,21 +1693,36 @@ export function DarkGeometryView({
 
   const allTrajectoriesById = useMemo(() => {
     const map = new Map<string, ResolvedAssetTrajectory>();
-    for (const node of nodes) {
+    for (const node of activeUniverseNodes) {
       map.set(node.asset.id, resolveAssetTrajectory(node, historyFile));
     }
     return map;
-  }, [nodes, historyFile]);
+  }, [activeUniverseNodes, historyFile]);
 
   const constellationTrajectory = useMemo(
-    () => resolveConstellationTrajectory(nodes, historyFile),
-    [nodes, historyFile]
+    () => resolveConstellationTrajectory(activeUniverseNodes, historyFile),
+    [activeUniverseNodes, historyFile]
   );
+
+  const subClusterTrajectories = useMemo<SubClusterTrajectoryItem[]>(() => {
+    const list: SubClusterTrajectoryItem[] = [];
+    for (const cat of CATEGORY_ORDER) {
+      if (!enabledCategories[cat]) continue;
+      const catNodes = activeUniverseNodes.filter((n) => n.asset.category === cat);
+      if (catNodes.length === 0) continue;
+      list.push({
+        category: cat,
+        nodes: catNodes,
+        trajectory: resolveConstellationTrajectory(catNodes, historyFile),
+      });
+    }
+    return list;
+  }, [activeUniverseNodes, enabledCategories, historyFile]);
 
   const activeNeighbors = useMemo<NeighborCorrelation[]>(() => {
     if (!selectedNode) return [];
     const list: NeighborCorrelation[] = [];
-    for (const other of nodes) {
+    for (const other of activeUniverseNodes) {
       if (other.asset.id === selectedNode.asset.id) continue;
       const dx = other.col - selectedNode.col;
       const dy = other.layer - selectedNode.layer;
@@ -1467,7 +1737,7 @@ export function DarkGeometryView({
     }
     list.sort((a, b) => a.distance - b.distance);
     return list.slice(0, 3);
-  }, [nodes, selectedNode]);
+  }, [activeUniverseNodes, selectedNode]);
 
   const marketStats = useMemo(() => {
     if (nodes.length === 0) {
@@ -1504,8 +1774,28 @@ export function DarkGeometryView({
     });
   }, [selectedNode]);
 
+  const handleToggleCategory = useCallback(
+    (category: AssetCategory) => {
+      setEnabledCategories((prev) => {
+        const nextVal = !prev[category];
+        if (!nextVal && selectedAssetId) {
+          const selected = nodes.find((n) => n.asset.id === selectedAssetId);
+          if (selected && selected.asset.category === category) {
+            onSelectAsset(null);
+            setPanelCollapsed(false);
+          }
+        }
+        return { ...prev, [category]: nextVal };
+      });
+    },
+    [nodes, onSelectAsset, selectedAssetId]
+  );
+
   const handleSphereClick = useCallback(
     (node: SphereNode) => {
+      setEnabledCategories((prev) =>
+        prev[node.asset.category] ? prev : { ...prev, [node.asset.category]: true }
+      );
       setShowConstellation(false);
       setConstellationCollapsed(false);
       onSelectAsset(node.asset.id);
@@ -1522,9 +1812,10 @@ export function DarkGeometryView({
 
   const handleToggleConstellation = useCallback(() => {
     if (showAllTrajectories) {
-      // Switch cleanly from Mode 3 (All + Constellation) -> Mode 2 (Constellation only)
+      // Switch cleanly from Mode 3 (All + Constellation) -> Mode 2 (Constellation + sub-clusters)
       setShowAllTrajectories(false);
       setShowConstellation(true);
+      setShowSubClusterTrails(true);
       onSelectAsset(null);
       setPanelCollapsed(false);
       setConstellationCollapsed(false);
@@ -1538,6 +1829,7 @@ export function DarkGeometryView({
     const next = !showConstellation;
     setShowConstellation(next);
     if (next) {
+      setShowSubClusterTrails(true);
       onSelectAsset(null);
       setPanelCollapsed(false);
       setConstellationCollapsed(false);
@@ -1546,6 +1838,7 @@ export function DarkGeometryView({
         target: DEFAULT_CAMERA_TARGET.clone(),
       });
     } else {
+      setShowSubClusterTrails(false);
       setConstellationCollapsed(false);
     }
   }, [onSelectAsset, showAllTrajectories, showConstellation]);
@@ -1554,6 +1847,7 @@ export function DarkGeometryView({
     const next = !showAllTrajectories;
     setShowAllTrajectories(next);
     setShowConstellation(next);
+    setShowSubClusterTrails(next);
     setConstellationCollapsed(false);
     if (next) {
       onSelectAsset(null);
@@ -1573,6 +1867,7 @@ export function DarkGeometryView({
   const handleCloseConstellation = useCallback(() => {
     setShowConstellation(false);
     setShowAllTrajectories(false);
+    setShowSubClusterTrails(false);
     setConstellationCollapsed(false);
   }, []);
 
@@ -1659,7 +1954,7 @@ export function DarkGeometryView({
           onCreated={handleCreated}
         >
           <DarkGeometryScene
-            nodes={nodes}
+            nodes={activeUniverseNodes}
             visibleIds={visibleIds}
             highlightMetric={highlightMetric}
             subdivisions={subdivisions}
@@ -1668,8 +1963,10 @@ export function DarkGeometryView({
             hoveredAssetId={hoveredAssetId}
             activeTrajectory={hasSelection ? activeTrajectory : null}
             activeNeighbors={hasSelection ? activeNeighbors : []}
-            showConstellation={showConstellation}
+            showConstellation={showConstellation && activeUniverseNodes.length > 0}
             showAllTrajectories={showAllTrajectories}
+            showSubClusterTrails={showSubClusterTrails}
+            subClusterTrajectories={subClusterTrajectories}
             allTrajectoriesById={allTrajectoriesById}
             constellationTrajectory={constellationTrajectory}
             showAllLabels={showAllLabels}
@@ -1892,19 +2189,21 @@ export function DarkGeometryView({
           onSelectNeighbor={handleSelectNeighbor}
           onOpenFullDetail={(assetId) => onOpenDetail(assetId)}
           onRefreshWeekly={() => void triggerWeeklySync(true)}
+          onOpenGuide={() => setShowIndicatorGuide(true)}
         />
       )}
 
       {/* Expanded Aggregate Constellation Trajectory Side Panel */}
-      {showExpandedConstellationPanel && (
+      {showExpandedConstellationPanel && activeUniverseNodes.length > 0 && (
         <ConstellationPanel
-          nodes={nodes}
+          nodes={activeUniverseNodes}
           trajectory={constellationTrajectory}
           isSyncingWeekly={isSyncingWeekly}
           onCollapse={() => setConstellationCollapsed(true)}
           onClose={handleCloseConstellation}
           onSelectAsset={handleSelectNeighbor}
           onRefreshWeekly={() => void triggerWeeklySync(true)}
+          onOpenGuide={() => setShowIndicatorGuide(true)}
         />
       )}
 
@@ -2015,34 +2314,84 @@ export function DarkGeometryView({
               })}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 border-t border-slate-800 pt-2">
-              {([
-                { key: 'ALL', label: 'Tất cả' },
-                { key: AssetCategory.CRYPTO, label: 'Crypto' },
-                { key: AssetCategory.DEFI, label: 'DeFi' },
-                { key: AssetCategory.TRADFI, label: 'TradFi' },
-              ] as const).map((tab) => {
-                const active = categoryFilter === tab.key;
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2">
+              {CATEGORY_ORDER.map((cat) => {
+                const theme = SUB_CLUSTER_THEME[cat];
+                const checked = enabledCategories[cat];
                 return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setCategoryFilter(tab.key)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-slate-100 text-slate-900'
-                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'
+                  <label
+                    key={cat}
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer select-none ${
+                      checked
+                        ? 'bg-slate-800/95 border-slate-600 text-slate-100'
+                        : 'bg-slate-900/60 border-slate-800 text-slate-500 hover:text-slate-300'
                     }`}
+                    title={`Ẩn/hiện nhóm tinh cầu ${theme.label} và cụm quỹ đạo của nhóm`}
                   >
-                    {tab.label}
-                  </button>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => handleToggleCategory(cat)}
+                      className="sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="w-3 h-3 rounded-[4px] flex items-center justify-center border transition-colors"
+                      style={{
+                        borderColor: checked ? theme.dot : '#475569',
+                        backgroundColor: checked ? `${theme.dot}30` : 'transparent',
+                      }}
+                    >
+                      {checked && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-[1.5px]"
+                          style={{ backgroundColor: theme.dot }}
+                        />
+                      )}
+                    </span>
+                    <span>{theme.label}</span>
+                    <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                      ({categoryCounts[cat]})
+                    </span>
+                  </label>
                 );
               })}
 
+              <label
+                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer select-none ${
+                  showSubClusterTrails
+                    ? 'bg-amber-400/15 border-amber-400/50 text-amber-200'
+                    : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Bật/tắt đường quỹ đạo tâm riêng cho từng cụm Crypto, DeFi, TradFi"
+              >
+                <input
+                  type="checkbox"
+                  checked={showSubClusterTrails}
+                  onChange={() => setShowSubClusterTrails((v) => !v)}
+                  className="sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className={`w-3 h-3 rounded-[4px] flex items-center justify-center border ${
+                    showSubClusterTrails
+                      ? 'border-amber-300 bg-amber-400/25'
+                      : 'border-slate-600 bg-transparent'
+                  }`}
+                >
+                  {showSubClusterTrails && (
+                    <span className="w-1.5 h-1.5 rounded-[1.5px] bg-amber-300" />
+                  )}
+                </span>
+                <span>Quỹ đạo nhóm</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2">
               <button
                 type="button"
                 onClick={() => setDeepDataOnly((v) => !v)}
-                className={`ml-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                   deepDataOnly
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                     : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800 border border-transparent'
@@ -2055,7 +2404,7 @@ export function DarkGeometryView({
                 value={highlightMetric}
                 onChange={(e) => setHighlightMetric(e.target.value as HighlightMetric)}
                 aria-label="Ưu tiên hiển thị nhãn top 5"
-                className="ml-1 px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-200 focus:outline-none focus:border-sky-400 cursor-pointer"
+                className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-200 focus:outline-none focus:border-sky-400 cursor-pointer"
               >
                 <option value="ps">Top 5: PS</option>
                 <option value="liquidity">Top 5: Thanh khoản</option>
@@ -2065,6 +2414,16 @@ export function DarkGeometryView({
         )}
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowIndicatorGuide(true)}
+            aria-label="Mở giải thích chỉ số và công thức KaTeX"
+            title="Giải thích chỉ số & công thức"
+            className="p-1.5 rounded-lg border bg-[#070c16]/92 border-slate-700/80 hover:border-sky-400/70 text-slate-200 hover:text-sky-200 inline-flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={handleToggleAllTrajectories}
@@ -2107,6 +2466,11 @@ export function DarkGeometryView({
           </button>
         </div>
       </div>
+
+      <IndicatorGuideModal
+        isOpen={showIndicatorGuide}
+        onClose={() => setShowIndicatorGuide(false)}
+      />
     </section>
   );
 }
