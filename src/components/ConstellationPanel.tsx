@@ -18,10 +18,22 @@ import { SphereNode } from '../utils/geometryCoords';
 import { copyToClipboard, formatChangePercent } from '../utils/formatters';
 import { IndicatorSymbol, MathFormula } from './MathFormula';
 
+export type ClusterScope = 'ALL' | AssetCategory;
+
+export interface ClusterScopeOption {
+  scope: ClusterScope;
+  label: string;
+  count: number;
+  dotColor: string;
+}
+
 export interface ConstellationPanelProps {
   nodes: SphereNode[];
   trajectory: ResolvedConstellationTrajectory;
   forecast?: TrajectoryForecastResult;
+  scope?: ClusterScope;
+  availableScopes?: ClusterScopeOption[];
+  onScopeChange?: (scope: ClusterScope) => void;
   isSyncingWeekly: boolean;
   onCollapse: () => void;
   onClose: () => void;
@@ -56,6 +68,9 @@ export function ConstellationPanel({
   nodes,
   trajectory,
   forecast,
+  scope = 'ALL',
+  availableScopes = [],
+  onScopeChange,
   isSyncingWeekly,
   onCollapse,
   onClose,
@@ -64,6 +79,33 @@ export function ConstellationPanel({
   onOpenGuide,
 }: ConstellationPanelProps) {
   const [copied, setCopied] = useState(false);
+
+  const scopeTitle =
+    scope === 'ALL'
+      ? 'Quỹ đạo chùm sao'
+      : scope === AssetCategory.CRYPTO
+      ? 'Cụm sao Crypto'
+      : scope === AssetCategory.DEFI
+      ? 'Cụm sao DeFi'
+      : 'Cụm sao TradFi';
+
+  const scopeAccentBorder =
+    scope === AssetCategory.CRYPTO
+      ? 'border-sky-400/45'
+      : scope === AssetCategory.DEFI
+      ? 'border-violet-400/45'
+      : scope === AssetCategory.TRADFI
+      ? 'border-teal-400/45'
+      : 'border-amber-400/35';
+
+  const scopeIconColor =
+    scope === AssetCategory.CRYPTO
+      ? 'text-sky-300'
+      : scope === AssetCategory.DEFI
+      ? 'text-violet-300'
+      : scope === AssetCategory.TRADFI
+      ? 'text-teal-300'
+      : 'text-amber-300';
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -150,7 +192,7 @@ export function ConstellationPanel({
       .join('\n');
 
     const report = [
-      `=== PHÂN TÍCH QUỸ ĐẠO CHÙM SAO 3D (${nodes.length} TINH CẦU) ===`,
+      `=== PHÂN TÍCH ${scopeTitle.toUpperCase()} 3D (${nodes.length} TINH CẦU) ===`,
       `Tâm hiện tại (khối Rubik 256³): Ô [X=${latest.col}, Y=${latest.layer}, Z=${latest.row}]`,
       `Xu hướng chung: ${trajectory.trendLabel}`,
       `Độ tụ không gian: ${trajectory.cohesionLabel} (Bán kính phân tán R=${latest.spreadRadius.toFixed(1)} ô)`,
@@ -161,7 +203,7 @@ export function ConstellationPanel({
       `- Biến thiên toàn kỳ (${trajectory.points.length} tuần): ΔX=${signed(trajectory.deltaX)}, ΔY=${signed(trajectory.deltaY)}, ΔZ=${signed(trajectory.deltaZ)}, ΔPS=${signed(trajectory.deltaPs, 1)}, ΔR=${signed(trajectory.deltaSpread, 1)} ô`,
       `- Quãng đường dịch chuyển tích lũy: ${trajectory.totalDistance.toFixed(1)} ô`,
       ``,
-      `2. CHỈ SỐ VĨ MÔ TRUNG BÌNH CHÙM SAO`,
+      `2. CHỈ SỐ VĨ MÔ TRUNG BÌNH ${scope === 'ALL' ? 'CHÙM SAO' : 'CỤM SAO'}`,
       `- PS TB: ${latest.avgPs.toFixed(1)} | κ TB: ${latest.avgKappa.toFixed(3)} | ℋ TB: ${latest.avgHamiltonian.toFixed(3)} | S_v TB: ${latest.avgSv.toFixed(3)}`,
       `- Dòng vốn F_mkt: ${signed(latest.avgFAsset, 3)} | Động lượng M_dir TB: ${signed(latest.avgMDir, 3)} | Tỉ lệ tăng: ${latest.pctUp.toFixed(0)}%`,
       ``,
@@ -174,12 +216,12 @@ export function ConstellationPanel({
       `5. NHÓM TỤT LẠI (BOT 3 PS)`,
       laggardLines,
       ``,
-      `6. NHẬT KÝ TÂM CHÙM SAO (NẾN TUẦN 1W)`,
+      `6. NHẬT KÝ TÂM ${scope === 'ALL' ? 'CHÙM SAO' : 'CỤM SAO'} (NẾN TUẦN 1W)`,
       logLines,
       ...(forecast
         ? [
             ``,
-            `7. DỰ BÁO TÂM CHÙM SAO +12 TUẦN (ĐỘNG HỌC GIẢM CHẤN + STATE VECTOR)`,
+            `7. DỰ BÁO ${scopeTitle.toUpperCase()} +12 TUẦN (ĐỘNG HỌC GIẢM CHẤN + STATE VECTOR)`,
             `- Mục tiêu +12T: Tâm [${forecast.target.col}, ${forecast.target.layer}, ${forecast.target.row}] | ΔX=${signed(forecast.deltaX)}, ΔY=${signed(forecast.deltaY)}, ΔZ=${signed(forecast.deltaZ)}`,
             `- PS TB dự báo +12T: ${forecast.target.ps.toFixed(1)} (${signed(forecast.deltaPs, 1)}) | Bán kính R dự báo: ${(forecast.target.spreadRadius ?? 0).toFixed(1)} ô (${signed(forecast.deltaSpread ?? 0, 1)})`,
             `- Độ tin cậy: ${forecast.confidencePct}% | Sai số σ₁₂: ±${forecast.target.sigmaCells.toFixed(1)} ô | φ=${forecast.phi.toFixed(2)}`,
@@ -187,7 +229,7 @@ export function ConstellationPanel({
           ]
         : []),
       ``,
-      `Câu hỏi gợi ý cho AI: Dựa vào quỹ đạo dịch chuyển tâm chùm sao, dự báo +12 tuần, mức độ hội tụ/phân hóa (R), và tương quan giữa 3 cụm Crypto/DeFi/TradFi, thị trường đang ở pha nào của chu kỳ? Nhóm nào đang kéo tâm chùm sao lên hoặc xuống?`,
+      `Câu hỏi gợi ý cho AI: Dựa vào quỹ đạo dịch chuyển tâm ${scope === 'ALL' ? 'chùm sao' : scopeTitle.toLowerCase()}, dự báo +12 tuần, mức độ hội tụ/phân hóa (R), hãy đánh giá nhóm đang ở pha nào của chu kỳ và mã nào đang kéo tâm lên hoặc xuống?`,
     ].join('\n');
 
     const ok = await copyToClipboard(report);
@@ -199,59 +241,92 @@ export function ConstellationPanel({
 
   return (
     <aside
-      aria-label="Bảng thông tin quỹ đạo chùm sao"
-      className="absolute top-4 right-4 bottom-4 z-30 w-[calc(100%-2rem)] sm:w-[356px] rounded-2xl bg-[#070c16]/96 border border-amber-400/35 text-slate-100 flex flex-col overflow-hidden shadow-2xl"
+      aria-label={`Bảng thông tin ${scopeTitle}`}
+      className={`absolute top-4 right-4 bottom-4 z-30 w-[calc(100%-2rem)] sm:w-[356px] rounded-2xl bg-[#070c16]/96 border ${scopeAccentBorder} text-slate-100 flex flex-col overflow-hidden shadow-2xl`}
     >
       {/* Header */}
-      <div className="px-4 py-3 border-b border-slate-800 flex items-start justify-between gap-2 shrink-0">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Orbit className="w-4 h-4 text-amber-300 shrink-0" />
-            <h3 className="text-sm font-bold tracking-tight text-slate-50 truncate">
-              Quỹ đạo chùm sao
-            </h3>
+      <div className="px-4 py-3 border-b border-slate-800 space-y-2.5 shrink-0">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Orbit className={`w-4 h-4 shrink-0 ${scopeIconColor}`} />
+              <h3 className="text-sm font-bold tracking-tight text-slate-50 truncate">
+                {scopeTitle}
+              </h3>
+            </div>
+            <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+              {nodes.length} tinh cầu · Tâm [{latest.col}, {latest.layer}, {latest.row}]
+            </p>
           </div>
-          <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
-            {nodes.length} tinh cầu · Tâm [{latest.col}, {latest.layer}, {latest.row}]
-          </p>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleCopyReport()}
+              title={`Sao chép toàn bộ báo cáo ${scopeTitle.toLowerCase()} để hỏi AI`}
+              aria-label={`Sao chép báo cáo ${scopeTitle}`}
+              className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                copied
+                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                  : 'bg-slate-800/80 border-slate-700/80 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onCollapse}
+              title="Tạm đóng bảng để xem toàn cảnh quỹ đạo 3D"
+              aria-label="Tạm đóng bảng thông tin"
+              className="px-2 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <PanelRightClose className={`w-3.5 h-3.5 ${scopeIconColor}`} />
+              <span>Tạm đóng</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng bảng thông tin"
+              title="Đóng bảng thông tin"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => void handleCopyReport()}
-            title="Sao chép toàn bộ báo cáo chùm sao để hỏi AI"
-            aria-label="Sao chép báo cáo quỹ đạo chùm sao"
-            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-              copied
-                ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
-                : 'bg-slate-800/80 border-slate-700/80 text-slate-200 hover:bg-slate-700'
-            }`}
-          >
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onCollapse}
-            title="Tạm đóng bảng để xem toàn cảnh quỹ đạo 3D"
-            aria-label="Tạm đóng bảng quỹ đạo chùm sao"
-            className="px-2 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-          >
-            <PanelRightClose className="w-3.5 h-3.5 text-amber-300" />
-            <span>Tạm đóng</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tắt quỹ đạo chùm sao"
-            title="Tắt quỹ đạo chùm sao"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        {/* Scope switcher tabs: Toàn chùm sao / Crypto / DeFi / TradFi */}
+        {availableScopes.length > 1 && onScopeChange && (
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            {availableScopes.map((opt) => {
+              const active = scope === opt.scope;
+              return (
+                <button
+                  key={opt.scope}
+                  type="button"
+                  onClick={() => onScopeChange(opt.scope)}
+                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-slate-800 border-slate-500 text-white'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: opt.dotColor }}
+                  />
+                  <span>{opt.label}</span>
+                  <span className="font-mono text-[9.5px] text-slate-400 tabular-nums">
+                    {opt.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Scrollable Body */}

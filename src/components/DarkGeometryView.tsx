@@ -4,7 +4,7 @@ import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { BookOpen, Box, ChevronDown, ChevronUp, Crosshair, Orbit, PanelRightOpen, RotateCcw, Search, Tag, Waypoints, X } from 'lucide-react';
+import { BookOpen, Box, Crosshair, Info, Orbit, PanelRightOpen, RotateCcw, Search, Tag, Waypoints, X } from 'lucide-react';
 import { AssetCategory, AssetTrend, EnrichedAsset } from '../types/asset';
 import {
   TREND_COLORS,
@@ -41,7 +41,7 @@ import {
   WORLD_SIZE,
   cellToWorld,
 } from './CaroRubikGrid';
-import { ConstellationPanel } from './ConstellationPanel';
+import { ClusterScope, ClusterScopeOption, ConstellationPanel } from './ConstellationPanel';
 import { IndicatorGuideModal } from './IndicatorGuideModal';
 import { NeighborCorrelation, TrajectoryPanel } from './TrajectoryPanel';
 
@@ -1155,7 +1155,11 @@ function SubClusterTrail3D({
   trajectory,
   forecast,
   reducedMotion,
-}: SubClusterTrajectoryItem & { reducedMotion: boolean }) {
+  onSelectCluster,
+}: SubClusterTrajectoryItem & {
+  reducedMotion: boolean;
+  onSelectCluster?: (category: AssetCategory) => void;
+}) {
   const theme = SUB_CLUSTER_THEME[category];
   const beaconRef = useRef<THREE.Group | null>(null);
   const compassRef = useRef<THREE.Group | null>(null);
@@ -1421,7 +1425,21 @@ function SubClusterTrail3D({
         </mesh>
       </group>
 
-      <group ref={beaconRef} position={[liveWorld.x, liveWorld.y, liveWorld.z]}>
+      <group
+        ref={beaconRef}
+        position={[liveWorld.x, liveWorld.y, liveWorld.z]}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectCluster?.(category);
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = 'auto';
+        }}
+      >
         <mesh renderOrder={6}>
           <sphereGeometry args={[0.62, 18, 14]} />
           <meshBasicMaterial color={theme.end} />
@@ -2062,6 +2080,7 @@ interface DarkGeometrySceneProps {
   onCancelGoal: () => void;
   onHover: (id: string | null) => void;
   onSphereClick: (node: SphereNode) => void;
+  onSelectCluster: (category: AssetCategory) => void;
 }
 
 function DarkGeometryScene({
@@ -2091,6 +2110,7 @@ function DarkGeometryScene({
   onCancelGoal,
   onHover,
   onSphereClick,
+  onSelectCluster,
 }: DarkGeometrySceneProps) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
 
@@ -2154,7 +2174,8 @@ function DarkGeometryScene({
 
       {activeNode && <AxisProjectionRays node={activeNode} />}
 
-      {showAllTrajectories && (
+      {/* When Waypoints is OFF, render individual crystal trails; when Waypoints is ON, hide them to focus on spheres, sub-clusters, and constellation */}
+      {!showAllTrajectories && (
         <AllAssetTrails3D
           nodes={nodes}
           trajectoriesById={allTrajectoriesById}
@@ -2163,7 +2184,7 @@ function DarkGeometryScene({
           selectedAssetId={selectedAssetId}
         />
       )}
-      {selectedNode && activeTrajectory && activeForecast && (
+      {!showAllTrajectories && selectedNode && activeTrajectory && activeForecast && (
         <TrajectoryTrail3D
           node={selectedNode}
           trajectory={activeTrajectory}
@@ -2184,6 +2205,7 @@ function DarkGeometryScene({
             trajectory={item.trajectory}
             forecast={item.forecast}
             reducedMotion={reducedMotion}
+            onSelectCluster={onSelectCluster}
           />
         ))}
       {showConstellation && (
@@ -2209,7 +2231,7 @@ function DarkGeometryScene({
               isHovered={isHovered}
               isNeighbor={isNeighbor}
               isDimmed={!isVisible}
-              freezeBob={showAllTrajectories || isSelected}
+              freezeBob={!showAllTrajectories || isSelected}
               showLabel={showAllLabels || topIds.has(node.asset.id)}
               reducedMotion={reducedMotion}
               sphereGeometry={sharedGeometries.sphere}
@@ -2271,11 +2293,11 @@ export function DarkGeometryView({
   const [showIndicatorGuide, setShowIndicatorGuide] = useState(false);
   const [deepDataOnly, setDeepDataOnly] = useState(false);
   const [highlightMetric, setHighlightMetric] = useState<HighlightMetric>('ps');
-  const [dockExpanded, setDockExpanded] = useState(true);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [showConstellation, setShowConstellation] = useState(false);
   const [showAllTrajectories, setShowAllTrajectories] = useState(false);
   const [constellationCollapsed, setConstellationCollapsed] = useState(false);
+  const [panelScope, setPanelScope] = useState<ClusterScope>('ALL');
   const [assetSearch, setAssetSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [historyFile, setHistoryFile] = useState<TrajectoryHistoryFile>(() =>
@@ -2296,17 +2318,6 @@ export function DarkGeometryView({
     const handler = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'h' || e.key === 'H') {
-        setDockExpanded((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   useEffect(() => {
@@ -2541,21 +2552,120 @@ export function DarkGeometryView({
     });
   }, [selectedNode]);
 
+  const availableScopes = useMemo<ClusterScopeOption[]>(() => {
+    const scopes: ClusterScopeOption[] = [];
+    if (showConstellation || showAllTrajectories || subClusterTrajectories.length > 1) {
+      scopes.push({
+        scope: 'ALL',
+        label: 'Chùm sao',
+        count: activeUniverseNodes.length,
+        dotColor: '#fbbf24',
+      });
+    }
+    for (const item of subClusterTrajectories) {
+      scopes.push({
+        scope: item.category,
+        label: SUB_CLUSTER_THEME[item.category].label,
+        count: item.nodes.length,
+        dotColor: SUB_CLUSTER_THEME[item.category].dot,
+      });
+    }
+    return scopes;
+  }, [activeUniverseNodes.length, showAllTrajectories, showConstellation, subClusterTrajectories]);
+
+  const effectivePanelScope = useMemo<ClusterScope>(() => {
+    if (panelScope === 'ALL') {
+      if (
+        !showConstellation &&
+        !showAllTrajectories &&
+        subClusterTrajectories.length === 1
+      ) {
+        return subClusterTrajectories[0].category;
+      }
+      return 'ALL';
+    }
+    const stillExists = subClusterTrajectories.some((item) => item.category === panelScope);
+    if (stillExists) return panelScope;
+    return 'ALL';
+  }, [panelScope, showAllTrajectories, showConstellation, subClusterTrajectories]);
+
+  const activeClusterPanelData = useMemo(() => {
+    if (effectivePanelScope !== 'ALL') {
+      const matched = subClusterTrajectories.find((item) => item.category === effectivePanelScope);
+      if (matched) {
+        return {
+          nodes: matched.nodes,
+          trajectory: matched.trajectory,
+          forecast: matched.forecast,
+        };
+      }
+    }
+    return {
+      nodes: activeUniverseNodes,
+      trajectory: constellationTrajectory,
+      forecast: constellationForecast,
+    };
+  }, [
+    activeUniverseNodes,
+    constellationForecast,
+    constellationTrajectory,
+    effectivePanelScope,
+    subClusterTrajectories,
+  ]);
+
   const handleToggleCategory = useCallback(
     (category: AssetCategory) => {
       setEnabledCategories((prev) => {
         const nextVal = !prev[category];
-        if (!nextVal && selectedAssetId) {
-          const selected = nodes.find((n) => n.asset.id === selectedAssetId);
-          if (selected && selected.asset.category === category) {
-            onSelectAsset(null);
-            setPanelCollapsed(false);
+        if (!nextVal) {
+          if (selectedAssetId) {
+            const selected = nodes.find((n) => n.asset.id === selectedAssetId);
+            if (selected && selected.asset.category === category) {
+              onSelectAsset(null);
+              setPanelCollapsed(false);
+            }
+          }
+          if (panelScope === category) {
+            setPanelScope('ALL');
           }
         }
         return { ...prev, [category]: nextVal };
       });
     },
-    [nodes, onSelectAsset, selectedAssetId]
+    [nodes, onSelectAsset, panelScope, selectedAssetId]
+  );
+
+  const handleSelectSubCluster = useCallback(
+    (category: AssetCategory) => {
+      setEnabledCategories((prev) =>
+        prev[category] ? prev : { ...prev, [category]: true }
+      );
+      setShowSubClusterTrails(true);
+      onSelectAsset(null);
+      setPanelCollapsed(false);
+      setPanelScope(category);
+      setConstellationCollapsed(false);
+
+      const catNodes = nodes.filter((n) => n.asset.category === category);
+      if (catNodes.length > 0) {
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        for (const n of catNodes) {
+          sx += n.x;
+          sy += n.y;
+          sz += n.z;
+        }
+        const inv = 1 / catNodes.length;
+        TEMP_TARGET_POS.set(sx * inv, sy * inv, sz * inv);
+        TEMP_CAM_POS.set(sx * inv + 48, sy * inv + 34, sz * inv + 66);
+        setFocusGoal({
+          position: TEMP_CAM_POS.clone(),
+          target: TEMP_TARGET_POS.clone(),
+        });
+      }
+    },
+    [nodes, onSelectAsset]
   );
 
   const handleSphereClick = useCallback(
@@ -2563,8 +2673,7 @@ export function DarkGeometryView({
       setEnabledCategories((prev) =>
         prev[node.asset.category] ? prev : { ...prev, [node.asset.category]: true }
       );
-      setShowConstellation(false);
-      setConstellationCollapsed(false);
+      setShowAllTrajectories(false);
       onSelectAsset(node.asset.id);
       setPanelCollapsed(false);
       TEMP_TARGET_POS.set(node.x, node.y, node.z);
@@ -2577,12 +2686,29 @@ export function DarkGeometryView({
     [onSelectAsset]
   );
 
-  const handleToggleConstellation = useCallback(() => {
-    if (showAllTrajectories) {
-      // Switch cleanly from Mode 3 (All + Constellation) -> Mode 2 (Constellation + sub-clusters)
-      setShowAllTrajectories(false);
+  const handleToggleWaypoints = useCallback(() => {
+    const next = !showAllTrajectories;
+    setShowAllTrajectories(next);
+    if (next) {
       setShowConstellation(true);
       setShowSubClusterTrails(true);
+      setPanelScope('ALL');
+      onSelectAsset(null);
+      setPanelCollapsed(false);
+      setConstellationCollapsed(false);
+      setFocusGoal({
+        position: DEFAULT_CAMERA_POS.clone(),
+        target: DEFAULT_CAMERA_TARGET.clone(),
+      });
+    }
+  }, [onSelectAsset, showAllTrajectories]);
+
+  const handleToggleConstellation = useCallback(() => {
+    if (showAllTrajectories) {
+      // Exit Waypoints (restore individual crystal trajectories) and keep Constellation + Panel active
+      setShowAllTrajectories(false);
+      setShowConstellation(true);
+      setPanelScope('ALL');
       onSelectAsset(null);
       setPanelCollapsed(false);
       setConstellationCollapsed(false);
@@ -2596,7 +2722,7 @@ export function DarkGeometryView({
     const next = !showConstellation;
     setShowConstellation(next);
     if (next) {
-      setShowSubClusterTrails(true);
+      setPanelScope('ALL');
       onSelectAsset(null);
       setPanelCollapsed(false);
       setConstellationCollapsed(false);
@@ -2604,27 +2730,40 @@ export function DarkGeometryView({
         position: DEFAULT_CAMERA_POS.clone(),
         target: DEFAULT_CAMERA_TARGET.clone(),
       });
-    } else {
-      setShowSubClusterTrails(false);
+    } else if (!showSubClusterTrails) {
       setConstellationCollapsed(false);
+    } else if (panelScope === 'ALL' && subClusterTrajectories.length > 0) {
+      setPanelScope(subClusterTrajectories[0].category);
     }
-  }, [onSelectAsset, showAllTrajectories, showConstellation]);
+  }, [
+    onSelectAsset,
+    panelScope,
+    showAllTrajectories,
+    showConstellation,
+    showSubClusterTrails,
+    subClusterTrajectories,
+  ]);
 
-  const handleToggleAllTrajectories = useCallback(() => {
-    const next = !showAllTrajectories;
-    setShowAllTrajectories(next);
-    setShowConstellation(next);
+  const handleToggleSubClusterTrails = useCallback(() => {
+    const next = !showSubClusterTrails;
     setShowSubClusterTrails(next);
-    setConstellationCollapsed(false);
     if (next) {
       onSelectAsset(null);
       setPanelCollapsed(false);
-      setFocusGoal({
-        position: DEFAULT_CAMERA_POS.clone(),
-        target: DEFAULT_CAMERA_TARGET.clone(),
-      });
+      setConstellationCollapsed(false);
+      if (!showConstellation && panelScope === 'ALL' && subClusterTrajectories.length > 0) {
+        setPanelScope(subClusterTrajectories[0].category);
+      }
+    } else if (panelScope !== 'ALL') {
+      setPanelScope('ALL');
     }
-  }, [onSelectAsset, showAllTrajectories]);
+  }, [
+    onSelectAsset,
+    panelScope,
+    showConstellation,
+    showSubClusterTrails,
+    subClusterTrajectories,
+  ]);
 
   const handleClearSelection = useCallback(() => {
     setPanelCollapsed(false);
@@ -2635,6 +2774,7 @@ export function DarkGeometryView({
     setShowConstellation(false);
     setShowAllTrajectories(false);
     setShowSubClusterTrails(false);
+    setPanelScope('ALL');
     setConstellationCollapsed(false);
   }, []);
 
@@ -2667,9 +2807,17 @@ export function DarkGeometryView({
     ? (historyFile.assets[selectedNode.asset.id]?.length ?? 0)
     : 0;
   const hasSelection = selectedNode !== null && activeTrajectory !== null;
+  const hasClusterPanelSource =
+    (showConstellation || showSubClusterTrails || showAllTrajectories) &&
+    activeClusterPanelData.nodes.length > 0;
   const showExpandedPanel = hasSelection && !panelCollapsed;
-  const showExpandedConstellationPanel = showConstellation && !hasSelection && !constellationCollapsed;
+  const showExpandedConstellationPanel =
+    hasClusterPanelSource && !hasSelection && !constellationCollapsed;
   const anyRightPanelOpen = showExpandedPanel || showExpandedConstellationPanel;
+  const activeScopeChipLabel =
+    effectivePanelScope === 'ALL'
+      ? 'Chùm sao'
+      : `Cụm ${SUB_CLUSTER_THEME[effectivePanelScope].label}`;
 
   if (!glInfo.supported) {
     return (
@@ -2747,6 +2895,7 @@ export function DarkGeometryView({
             onCancelGoal={handleCancelGoal}
             onHover={setHoveredAssetId}
             onSphereClick={handleSphereClick}
+            onSelectCluster={handleSelectSubCluster}
           />
         </Canvas>
       )}
@@ -2916,22 +3065,42 @@ export function DarkGeometryView({
         </div>
       )}
 
-      {/* Reopen Chip when ConstellationPanel is temporarily collapsed */}
-      {showConstellation && !hasSelection && constellationCollapsed && (
-        <div className="absolute top-4 right-4 z-30 flex items-center gap-1.5 rounded-xl bg-[#070c16]/94 border border-amber-400/55 px-2 py-1.5 text-slate-100 shadow-lg">
+      {/* Reopen Chip when Constellation / Sub-Cluster Panel is temporarily collapsed */}
+      {hasClusterPanelSource && !hasSelection && constellationCollapsed && (
+        <div
+          className={`absolute top-4 right-4 z-30 flex items-center gap-1.5 rounded-xl bg-[#070c16]/94 px-2 py-1.5 text-slate-100 shadow-lg border ${
+            effectivePanelScope === AssetCategory.CRYPTO
+              ? 'border-sky-400/55'
+              : effectivePanelScope === AssetCategory.DEFI
+              ? 'border-violet-400/55'
+              : effectivePanelScope === AssetCategory.TRADFI
+              ? 'border-teal-400/55'
+              : 'border-amber-400/55'
+          }`}
+        >
           <button
             type="button"
             onClick={() => setConstellationCollapsed(false)}
             className="px-2 py-0.5 rounded-lg hover:bg-slate-800 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Orbit className="w-3.5 h-3.5 text-amber-300" />
-            <span>Mở bảng Chùm sao</span>
+            <Orbit
+              className={`w-3.5 h-3.5 ${
+                effectivePanelScope === AssetCategory.CRYPTO
+                  ? 'text-sky-300'
+                  : effectivePanelScope === AssetCategory.DEFI
+                  ? 'text-violet-300'
+                  : effectivePanelScope === AssetCategory.TRADFI
+                  ? 'text-teal-300'
+                  : 'text-amber-300'
+              }`}
+            />
+            <span>Mở bảng {activeScopeChipLabel}</span>
           </button>
           <button
             type="button"
             onClick={handleCloseConstellation}
-            aria-label="Tắt quỹ đạo chùm sao"
-            title="Tắt quỹ đạo chùm sao"
+            aria-label="Đóng bảng và tắt lớp chùm/cụm sao"
+            title="Đóng bảng & tắt lớp chùm/cụm sao"
             className="p-1 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -2964,12 +3133,22 @@ export function DarkGeometryView({
         />
       )}
 
-      {/* Expanded Aggregate Constellation Trajectory Side Panel */}
-      {showExpandedConstellationPanel && activeUniverseNodes.length > 0 && (
+      {/* Expanded Aggregate Constellation / Sub-Cluster Side Panel */}
+      {showExpandedConstellationPanel && (
         <ConstellationPanel
-          nodes={activeUniverseNodes}
-          trajectory={constellationTrajectory}
-          forecast={constellationForecast}
+          nodes={activeClusterPanelData.nodes}
+          trajectory={activeClusterPanelData.trajectory}
+          forecast={activeClusterPanelData.forecast}
+          scope={effectivePanelScope}
+          availableScopes={availableScopes}
+          onScopeChange={(nextScope) => {
+            setPanelScope(nextScope);
+            if (nextScope === 'ALL') {
+              setShowConstellation(true);
+            } else {
+              setShowSubClusterTrails(true);
+            }
+          }}
           isSyncingWeekly={isSyncingWeekly}
           onCollapse={() => setConstellationCollapsed(true)}
           onClose={handleCloseConstellation}
@@ -2980,7 +3159,11 @@ export function DarkGeometryView({
       )}
 
       {/* Bottom-Left Compact Legend */}
-      <div className="pointer-events-none hidden md:flex flex-col gap-1.5 absolute bottom-4 left-4 z-20 rounded-xl bg-[#070c16]/90 border border-slate-800 px-3 py-2 text-[10px] text-slate-400">
+      <div
+        className={`pointer-events-none ${
+          anyRightPanelOpen ? 'hidden xl:flex' : 'hidden md:flex'
+        } flex-col gap-1.5 absolute bottom-4 left-4 z-20 rounded-xl bg-[#070c16]/90 border border-slate-800 px-3 py-2 text-[10px] text-slate-400`}
+      >
         <div className="flex items-center gap-2">
           <span
             className="h-2 w-2 rounded-full"
@@ -3009,99 +3192,101 @@ export function DarkGeometryView({
         </div>
       </div>
 
-      {/* Bottom-Right Collapsible Control Dock */}
+      {/* Bottom-Right Always-Visible Responsive Transparent Toolbar */}
       <div
-        className={`absolute bottom-4 z-20 flex flex-col items-end gap-2 max-w-[calc(100vw-2rem)] transition-[right] duration-200 ${
-          anyRightPanelOpen ? 'right-4 sm:right-[372px]' : 'right-4'
+        className={`absolute bottom-2.5 sm:bottom-4 z-20 transition-[right,left] duration-200 left-2.5 sm:left-auto ${
+          anyRightPanelOpen
+            ? 'right-2.5 sm:right-[372px] sm:max-w-[calc(100%-388px)]'
+            : 'right-2.5 sm:right-4 sm:max-w-[calc(100%-2rem)] md:max-w-[calc(100%-22rem)] xl:max-w-[calc(100%-24rem)]'
         }`}
       >
-        {dockExpanded && (
-          <div className="rounded-xl bg-[#070c16]/94 border border-slate-700/80 p-2.5 flex flex-col gap-2 text-xs text-slate-200">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleResetView}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-                Đặt lại góc
-              </button>
-              <button
-                type="button"
-                onClick={handleFocusSelected}
-                disabled={!selectedNode}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer"
-              >
-                <Crosshair className="w-3 h-3" />
-                Tập trung
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAllLabels((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  showAllLabels
-                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/50'
-                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-transparent'
-                }`}
-              >
-                <Tag className="w-3 h-3" />
-                Nhãn
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowInteriorGrid((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  showInteriorGrid
-                    ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/50'
-                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-transparent'
-                }`}
-              >
-                <Box className="w-3 h-3" />
-                Lưới khối
-              </button>
-            </div>
+        <div className="bg-transparent flex flex-col gap-1 sm:gap-1.5 text-slate-100">
+          {/* Row 1: View Modes & Sub-Cluster Filters/Info */}
+          <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              onClick={handleToggleWaypoints}
+              aria-pressed={showAllTrajectories}
+              aria-label="Chế độ H-trajectory (historical trajectory): ẩn quỹ đạo từng tinh thể, chỉ xem tinh thể, cụm sao và chùm sao"
+              title="H-trajectory (historical trajectory): ẩn quỹ đạo từng tinh thể, giữ tinh thể + cụm sao + chùm sao"
+              className={`h-6 sm:h-[26px] lg:h-7 px-1.5 sm:px-2 lg:px-2.5 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
+                showAllTrajectories
+                  ? 'bg-sky-400/20 border-sky-400/75 text-sky-200'
+                  : 'bg-slate-950/20 hover:bg-slate-800/35 border-slate-400/30 hover:border-sky-300/50 text-slate-100/90 hover:text-sky-100'
+              }`}
+            >
+              <Waypoints className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span>H-trajectory</span>
+            </button>
 
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2">
-              <span className="text-[10px] uppercase tracking-wider text-slate-500 mr-0.5">
-                Cube con
+            <button
+              type="button"
+              onClick={handleToggleConstellation}
+              aria-pressed={showConstellation && !showAllTrajectories}
+              aria-label="Bật hoặc tắt quỹ đạo và bảng thông tin chùm sao"
+              title="Quỹ đạo & đường kính chùm sao"
+              className={`h-6 sm:h-[26px] lg:h-7 px-1.5 sm:px-2 lg:px-2.5 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
+                showConstellation
+                  ? 'bg-amber-400/20 border-amber-400/75 text-amber-200'
+                  : 'bg-slate-950/20 hover:bg-slate-800/35 border-slate-400/30 hover:border-amber-300/50 text-slate-100/90 hover:text-amber-100'
+              }`}
+            >
+              <Orbit className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span>Chùm sao</span>
+            </button>
+
+            <label
+              className={`h-6 sm:h-[26px] lg:h-7 inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 lg:px-2.5 rounded-lg border text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer select-none [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
+                showSubClusterTrails
+                  ? 'bg-amber-400/18 border-amber-400/60 text-amber-200'
+                  : 'bg-slate-950/20 hover:bg-slate-800/35 border-slate-400/30 text-slate-100/85 hover:text-slate-50'
+              }`}
+              title="Bật/tắt đường quỹ đạo và vòng đường kính cho từng cụm Crypto, DeFi, TradFi"
+            >
+              <input
+                type="checkbox"
+                checked={showSubClusterTrails}
+                onChange={handleToggleSubClusterTrails}
+                className="sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-[3px] flex items-center justify-center border shrink-0 ${
+                  showSubClusterTrails
+                    ? 'border-amber-300 bg-amber-400/25'
+                    : 'border-slate-400/60 bg-transparent'
+                }`}
+              >
+                {showSubClusterTrails && (
+                  <span className="w-1.5 h-1.5 rounded-[1px] bg-amber-300" />
+                )}
               </span>
-              {([
-                { value: 4, label: '4³ (ô 64)' },
-                { value: 8, label: '8³ (ô 32)' },
-                { value: 16, label: '16³ (ô 16)' },
-              ] as const).map((opt) => {
-                const active = subdivisions === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setSubdivisions(opt.value)}
-                    disabled={!showInteriorGrid}
-                    className={`px-2 py-1 rounded-md text-[11px] font-mono tabular-nums transition-colors cursor-pointer disabled:opacity-40 ${
-                      active
-                        ? 'bg-sky-400/20 text-sky-300 border border-sky-400/50'
-                        : 'bg-slate-800/80 text-slate-400 hover:text-slate-100 border border-transparent'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+              <span>Quỹ đạo nhóm</span>
+            </label>
 
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2">
-              {CATEGORY_ORDER.map((cat) => {
-                const theme = SUB_CLUSTER_THEME[cat];
-                const checked = enabledCategories[cat];
-                return (
+            <span aria-hidden="true" className="hidden lg:inline-block h-4 w-px bg-slate-400/25 mx-0.5" />
+
+            {CATEGORY_ORDER.map((cat) => {
+              const theme = SUB_CLUSTER_THEME[cat];
+              const checked = enabledCategories[cat];
+              const isInspecting =
+                showExpandedConstellationPanel && effectivePanelScope === cat;
+              return (
+                <div
+                  key={cat}
+                  className={`h-6 sm:h-[26px] lg:h-7 inline-flex items-center rounded-lg border whitespace-nowrap transition-colors [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
+                    isInspecting
+                      ? 'bg-sky-400/18 border-sky-400/75'
+                      : checked
+                      ? 'bg-slate-950/20 hover:bg-slate-800/35 border-slate-400/35'
+                      : 'bg-transparent border-slate-500/25 opacity-60 hover:opacity-85'
+                  }`}
+                >
                   <label
-                    key={cat}
-                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer select-none ${
-                      checked
-                        ? 'bg-slate-800/95 border-slate-600 text-slate-100'
-                        : 'bg-slate-900/60 border-slate-800 text-slate-500 hover:text-slate-300'
+                    className={`inline-flex items-center gap-1 sm:gap-1.5 pl-1.5 sm:pl-2 pr-0.5 sm:pr-1 h-full text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium cursor-pointer select-none ${
+                      checked ? 'text-slate-100/95' : 'text-slate-400 hover:text-slate-200'
                     }`}
-                    title={`Ẩn/hiện nhóm tinh cầu ${theme.label} và cụm quỹ đạo của nhóm`}
+                    title={`Ẩn/hiện nhóm tinh cầu ${theme.label}`}
                   >
                     <input
                       type="checkbox"
@@ -3111,134 +3296,154 @@ export function DarkGeometryView({
                     />
                     <span
                       aria-hidden="true"
-                      className="w-3 h-3 rounded-[4px] flex items-center justify-center border transition-colors"
+                      className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-[3px] flex items-center justify-center border shrink-0 transition-colors"
                       style={{
-                        borderColor: checked ? theme.dot : '#475569',
+                        borderColor: checked ? theme.dot : '#64748b',
                         backgroundColor: checked ? `${theme.dot}30` : 'transparent',
                       }}
                     >
                       {checked && (
                         <span
-                          className="w-1.5 h-1.5 rounded-[1.5px]"
+                          className="w-1.5 h-1.5 rounded-[1px]"
                           style={{ backgroundColor: theme.dot }}
                         />
                       )}
                     </span>
                     <span>{theme.label}</span>
-                    <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                    <span className="font-mono text-[9px] sm:text-[10px] text-slate-300/80 tabular-nums">
                       ({categoryCounts[cat]})
                     </span>
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSubCluster(cat)}
+                    disabled={categoryCounts[cat] === 0}
+                    aria-label={`Xem bảng thông tin cụm ${theme.label}`}
+                    title={`Mở bảng thông tin cụm ${theme.label}`}
+                    className={`pr-1.5 pl-0.5 h-full inline-flex items-center transition-colors cursor-pointer disabled:opacity-35 ${
+                      isInspecting
+                        ? 'text-sky-200'
+                        : 'text-slate-300/80 hover:text-white'
+                    }`}
+                  >
+                    <Info className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Row 2: Camera, Display, Rubik Grid, Filters & Guide */}
+          <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              onClick={handleResetView}
+              className="h-6 sm:h-[26px] lg:h-7 px-1.5 sm:px-2 lg:px-2.5 rounded-lg border bg-slate-950/20 hover:bg-slate-800/35 border-slate-400/25 hover:border-slate-300/45 text-slate-100/90 inline-flex items-center gap-1 text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]"
+              title="Đặt lại góc nhìn mặc định"
+            >
+              <RotateCcw className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+              <span>Đặt lại góc</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleFocusSelected}
+              disabled={!selectedNode}
+              className="h-6 sm:h-[26px] lg:h-7 px-1.5 sm:px-2 lg:px-2.5 rounded-lg border bg-slate-950/20 hover:bg-slate-800/35 border-slate-400/25 hover:border-slate-300/45 disabled:opacity-35 text-slate-100/90 inline-flex items-center gap-1 text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]"
+              title="Zoom vào tinh cầu đang chọn"
+            >
+              <Crosshair className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+              <span>Tập trung</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAllLabels((v) => !v)}
+              className={`h-6 sm:h-[26px] lg:h-7 px-1.5 sm:px-2 lg:px-2.5 rounded-lg border inline-flex items-center gap-1 text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
+                showAllLabels
+                  ? 'bg-sky-400/20 text-sky-200 border-sky-400/65'
+                  : 'bg-slate-950/20 hover:bg-slate-800/35 text-slate-100/90 border-slate-400/25 hover:border-slate-300/45'
+              }`}
+              title="Ẩn/hiện toàn bộ nhãn mã tài sản"
+            >
+              <Tag className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+              <span>Nhãn</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowInteriorGrid((v) => !v)}
+              className={`h-6 sm:h-[26px] lg:h-7 px-1.5 sm:px-2 lg:px-2.5 rounded-lg border inline-flex items-center gap-1 text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
+                showInteriorGrid
+                  ? 'bg-indigo-400/20 text-indigo-200 border-indigo-400/65'
+                  : 'bg-slate-950/20 hover:bg-slate-800/35 text-slate-100/90 border-slate-400/25 hover:border-slate-300/45'
+              }`}
+              title="Ẩn/hiện lưới khối Rubik"
+            >
+              <Box className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+              <span>Lưới khối</span>
+            </button>
+
+            <div className="inline-flex items-center gap-0.5 sm:gap-1 pl-1 border-l border-slate-400/25">
+              {([
+                { value: 4, label: '4³' },
+                { value: 8, label: '8³' },
+                { value: 16, label: '16³' },
+              ] as const).map((opt) => {
+                const active = subdivisions === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setSubdivisions(opt.value)}
+                    disabled={!showInteriorGrid}
+                    title={`Độ chia cube con ${opt.label}`}
+                    className={`h-6 sm:h-[26px] lg:h-7 min-w-[24px] sm:min-w-[28px] px-1.5 rounded-lg border text-[9px] sm:text-[10px] font-mono tabular-nums whitespace-nowrap transition-colors cursor-pointer disabled:opacity-35 [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
+                      active
+                        ? 'bg-sky-400/20 text-sky-200 border-sky-400/65'
+                        : 'bg-slate-950/15 text-slate-300/85 hover:text-white hover:bg-slate-800/35 border-slate-400/20'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
                 );
               })}
-
-              <label
-                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer select-none ${
-                  showSubClusterTrails
-                    ? 'bg-amber-400/15 border-amber-400/50 text-amber-200'
-                    : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200'
-                }`}
-                title="Bật/tắt đường quỹ đạo tâm riêng cho từng cụm Crypto, DeFi, TradFi"
-              >
-                <input
-                  type="checkbox"
-                  checked={showSubClusterTrails}
-                  onChange={() => setShowSubClusterTrails((v) => !v)}
-                  className="sr-only"
-                />
-                <span
-                  aria-hidden="true"
-                  className={`w-3 h-3 rounded-[4px] flex items-center justify-center border ${
-                    showSubClusterTrails
-                      ? 'border-amber-300 bg-amber-400/25'
-                      : 'border-slate-600 bg-transparent'
-                  }`}
-                >
-                  {showSubClusterTrails && (
-                    <span className="w-1.5 h-1.5 rounded-[1.5px] bg-amber-300" />
-                  )}
-                </span>
-                <span>Quỹ đạo nhóm</span>
-              </label>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2">
-              <button
-                type="button"
-                onClick={() => setDeepDataOnly((v) => !v)}
-                className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                  deepDataOnly
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800 border border-transparent'
-                }`}
-              >
-                ≥20 nến
-              </button>
+            <button
+              type="button"
+              onClick={() => setDeepDataOnly((v) => !v)}
+              className={`h-6 sm:h-[26px] lg:h-7 px-1.5 sm:px-2 lg:px-2.5 rounded-lg border text-[9.5px] sm:text-[10px] lg:text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.85)] ${
+                deepDataOnly
+                  ? 'bg-emerald-400/20 text-emerald-200 border-emerald-400/65'
+                  : 'bg-slate-950/20 text-slate-200/85 hover:text-white hover:bg-slate-800/35 border-slate-400/25'
+              }`}
+              title="Chỉ làm nổi bật tài sản có dữ liệu lịch sử sâu ≥20 nến"
+            >
+              ≥20 nến
+            </button>
 
-              <select
-                value={highlightMetric}
-                onChange={(e) => setHighlightMetric(e.target.value as HighlightMetric)}
-                aria-label="Ưu tiên hiển thị nhãn top 5"
-                className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-200 focus:outline-none focus:border-sky-400 cursor-pointer"
-              >
-                <option value="ps">Top 5: PS</option>
-                <option value="liquidity">Top 5: Thanh khoản</option>
-              </select>
-            </div>
+            <select
+              value={highlightMetric}
+              onChange={(e) => setHighlightMetric(e.target.value as HighlightMetric)}
+              aria-label="Ưu tiên hiển thị nhãn top 5"
+              className="h-6 sm:h-[26px] lg:h-7 px-1.5 sm:px-2 rounded-lg bg-slate-950/25 hover:bg-slate-800/35 border border-slate-400/30 text-[9.5px] sm:text-[10px] lg:text-[11px] text-slate-100/95 focus:outline-none focus:border-sky-400/75 cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]"
+            >
+              <option value="ps" className="bg-[#0b1220] text-slate-100">
+                Top 5: PS
+              </option>
+              <option value="liquidity" className="bg-[#0b1220] text-slate-100">
+                Top 5: Thanh khoản
+              </option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setShowIndicatorGuide(true)}
+              aria-label="Mở giải thích chỉ số và công thức KaTeX"
+              title="Giải thích chỉ số & công thức"
+              className="h-6 w-6 sm:h-[26px] sm:w-[26px] lg:h-7 lg:w-7 rounded-lg border bg-slate-950/20 hover:bg-slate-800/35 border-slate-400/30 hover:border-sky-400/70 text-slate-100/90 hover:text-sky-200 inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            >
+              <BookOpen className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            </button>
           </div>
-        )}
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setShowIndicatorGuide(true)}
-            aria-label="Mở giải thích chỉ số và công thức KaTeX"
-            title="Giải thích chỉ số & công thức"
-            className="p-1.5 rounded-lg border bg-[#070c16]/92 border-slate-700/80 hover:border-sky-400/70 text-slate-200 hover:text-sky-200 inline-flex items-center justify-center transition-colors cursor-pointer"
-          >
-            <BookOpen className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleAllTrajectories}
-            aria-pressed={showAllTrajectories}
-            aria-label="Hiển thị đồng loạt quỹ đạo của tất cả tinh cầu và chùm sao"
-            title="Tất cả quỹ đạo & chùm sao"
-            className={`p-1.5 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
-              showAllTrajectories
-                ? 'bg-sky-400/20 border-sky-400/70 text-sky-300'
-                : 'bg-[#070c16]/92 border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-sky-200'
-            }`}
-          >
-            <Waypoints className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleConstellation}
-            aria-pressed={showConstellation && !showAllTrajectories}
-            aria-label="Xem quỹ đạo chung của toàn bộ chùm sao"
-            title="Quỹ đạo chùm sao"
-            className={`p-1.5 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
-              showConstellation && !showAllTrajectories
-                ? 'bg-amber-400/20 border-amber-400/70 text-amber-300'
-                : 'bg-[#070c16]/92 border-slate-700/80 hover:border-slate-500 text-slate-200 hover:text-amber-200'
-            }`}
-          >
-            <Orbit className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDockExpanded((v) => !v)}
-            aria-expanded={dockExpanded}
-            title="Ẩn/hiện bảng điều khiển (H)"
-            className="px-2.5 py-1.5 rounded-lg bg-[#070c16]/92 border border-slate-700/80 hover:border-slate-500 text-slate-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-          >
-            <span>Điều khiển</span>
-            {dockExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-          </button>
         </div>
       </div>
 
