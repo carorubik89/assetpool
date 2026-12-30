@@ -70,6 +70,36 @@ const DISPLAY_NAME_OVERRIDES: Record<string, string> = {
   NVDAB: 'NVIDIA bStock',
   TSLAB: 'Tesla bStock',
   MUB: 'Micron bStock',
+  USDC: 'USD Coin',
+  USDT: 'Tether USD',
+  DAI: 'Dai Token',
+  SUSDE: 'Ethena Staked USDe',
+  BENJI: 'Franklin OnChain U.S. Gov Fund',
+  COMP: 'Compound',
+  NATIX: 'NATIX Network',
+  SPCXB: 'SpaceX bStock',
+  GOOGLB: 'Alphabet bStock',
+  QQQB: 'Invesco QQQ bStock',
+  MSTRB: 'Strategy bStock',
+  AAPLB: 'Apple bStock',
+  PYTH: 'Pyth Network',
+  AERO: 'Aerodrome Finance',
+  PENDLE: 'Pendle Finance',
+  GRT: 'The Graph',
+  OUSG: 'Ondo Short-Term US Gov Bond',
+  AMDB: 'AMD bStock',
+  INTCB: 'Intel bStock',
+  SPYB: 'SPDR S&P 500 bStock',
+  COINB: 'Coinbase bStock',
+  CEG: 'Constellation Energy',
+  BNB: 'BNB',
+  ETH: 'Ethereum',
+  SOL: 'Solana',
+  MORPHO: 'Morpho Protocol',
+  CRV: 'Curve DAO',
+  MSFTB: 'Microsoft bStock',
+  METAB: 'Meta bStock',
+  VST: 'Vistra Corp.',
 };
 
 /**
@@ -181,8 +211,10 @@ function stripInlineParentheticalUrls(raw: string): string {
 }
 
 /**
- * Parses the official "Lập danh sách asset.csv" schema into sanitized AssetItem records,
- * preserving previously cached live market prices/candles when matched by id or symbol.
+ * Parses the official asset.csv schema into sanitized AssetItem records,
+ * reading only the `Layer` column (explicitly skipping `Nhóm thuộc Layer` and
+ * `Kiểm định từ Inspecter Agent`) and preserving cached live market prices/candles
+ * when matched by id or symbol.
  */
 export function parseOfficialAssetsCsv(
   rawCsv: string,
@@ -203,6 +235,25 @@ export function parseOfficialAssetsCsv(
 
   if (headerIdx === -1) return [];
 
+  // Resolve columns dynamically by normalized header name.
+  // Explicitly ignores "Nhóm thuộc Layer" and "Kiểm định từ Inspecter Agent".
+  const headers = rows[headerIdx].map((h) => h.trim().toLowerCase().replace(/\s+/g, ' '));
+  const findCol = (predicate: (h: string) => boolean, fallback = -1): number => {
+    const idx = headers.findIndex(predicate);
+    return idx !== -1 ? idx : fallback;
+  };
+
+  const symbolIdx = findCol((h) => h.includes('mã asset') || h === 'symbol' || h === 'mã', 0);
+  const layerIdx = findCol((h) => h === 'layer' || h === 'phân loại layer', 1);
+  const contractIdx = findCol((h) => h.includes('địa chỉ hợp đồng') || h.includes('contract'));
+  const devIdx = findCol((h) => h.includes('địa chỉ nhà phát triển') || h.includes('dev'));
+  const summaryIdx = findCol((h) => h.includes('thông tin tóm tắt') || h.includes('summary'));
+  const megaLpIdx = findCol((h) => h.includes('mega liquidity pool') || h.includes('mega lp'));
+  const a2aIdx = findCol((h) => h.includes('trong a2a') || h === 'a2a');
+  const r2rIdx = findCol((h) => h.includes('trong r2r') || h === 'r2r');
+
+  const cellAt = (cols: string[], idx: number): string => (idx >= 0 ? (cols[idx] ?? '') : '');
+
   const prevMap = new Map<string, AssetItem>();
   previousAssets.forEach((a) => {
     prevMap.set(a.id.toLowerCase(), a);
@@ -212,9 +263,9 @@ export function parseOfficialAssetsCsv(
   const seenIds = new Set<string>();
   const result: AssetItem[] = [];
 
-  for (let i = headerIdx + 1; i < rows.length && result.length < 150; i += 1) {
+  for (let i = headerIdx + 1; i < rows.length && result.length < 200; i += 1) {
     const cols = rows[i];
-    const rawSymbol = sanitizePlainText(cols[0] ?? '', 20).replace(/[^A-Za-z0-9._-]/g, '');
+    const rawSymbol = sanitizePlainText(cellAt(cols, symbolIdx), 20).replace(/[^A-Za-z0-9._-]/g, '');
     if (!rawSymbol) continue;
 
     const id = rawSymbol.toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -222,13 +273,13 @@ export function parseOfficialAssetsCsv(
     seenIds.add(id);
 
     const upper = rawSymbol.toUpperCase();
-    const layer = sanitizePlainText(cols[1] ?? 'CRYPTO', 32) || 'CRYPTO';
-    const contractRaw = cleanCsvProse(cols[2] ?? '', 180);
-    const devRaw = cleanCsvProse(cols[3] ?? '', 120);
-    const summaryRaw = cleanCsvProse(cols[4] ?? '', 700);
-    const megaLpRole = cleanCsvProse(cols[5] ?? '', 450);
-    const a2aRole = cleanCsvProse(cols[6] ?? '', 450);
-    const r2rRole = cleanCsvProse(cols[7] ?? '', 450);
+    const layer = sanitizePlainText(cellAt(cols, layerIdx) || 'CRYPTO', 32) || 'CRYPTO';
+    const contractRaw = cleanCsvProse(cellAt(cols, contractIdx), 180);
+    const devRaw = cleanCsvProse(cellAt(cols, devIdx), 120);
+    const summaryRaw = cleanCsvProse(cellAt(cols, summaryIdx), 700);
+    const megaLpRole = cleanCsvProse(cellAt(cols, megaLpIdx), 450);
+    const a2aRole = cleanCsvProse(cellAt(cols, a2aIdx), 450);
+    const r2rRole = cleanCsvProse(cellAt(cols, r2rIdx), 450);
 
     const referenceUrls = extractSafeHttpsUrls(summaryRaw);
     const summary = stripInlineParentheticalUrls(summaryRaw);

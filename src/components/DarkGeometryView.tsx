@@ -375,7 +375,7 @@ function AxisProjectionRays({ node }: { node: SphereNode }) {
   );
 }
 
-/** Smooth 3D weekly trajectory tube + milestone beads inside the 256³ Rubik cube */
+/** Smooth 3D weekly trajectory tube + milestone beads scaled proportionally to node.radius */
 function TrajectoryTrail3D({
   node,
   trajectory,
@@ -385,6 +385,11 @@ function TrajectoryTrail3D({
   trajectory: ResolvedAssetTrajectory;
   currentColorHex: string;
 }) {
+  // Reference midpoint sphere radius is ~2.0 (spheres range from 1.05 to 3.65)
+  const sizeScale = Math.max(0.45, Math.min(2.0, node.radius / 2.0));
+  const tubeRadius = 0.125 * sizeScale;
+  const baseBeadRadius = 0.22 * sizeScale;
+
   const worldPoints = useMemo(() => {
     const pts = trajectory.points;
     return pts.map((pt, idx) =>
@@ -406,7 +411,7 @@ function TrajectoryTrail3D({
 
     const curve = new THREE.CatmullRomCurve3(unique, false, 'catmullrom', 0.32);
     const tubularSegments = Math.min(180, Math.max(32, unique.length * 8));
-    const geometry = new THREE.TubeGeometry(curve, tubularSegments, 0.125, 8, false);
+    const geometry = new THREE.TubeGeometry(curve, tubularSegments, tubeRadius, 8, false);
 
     TEMP_TRAIL_START.set(resolveTrendTrailStartHex(node.asset.change24h));
     TEMP_TRAIL_MID.set(resolveTrendAccentHex(node.asset.change24h));
@@ -430,9 +435,12 @@ function TrajectoryTrail3D({
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
     return { geometry, unique };
-  }, [worldPoints, currentColorHex, node.asset.change24h]);
+  }, [worldPoints, currentColorHex, node.asset.change24h, tubeRadius]);
 
-  const beadGeometry = useMemo(() => new THREE.SphereGeometry(0.22, 10, 8), []);
+  const beadGeometry = useMemo(
+    () => new THREE.SphereGeometry(baseBeadRadius, 10, 8),
+    [baseBeadRadius]
+  );
 
   useEffect(() => {
     return () => {
@@ -449,6 +457,8 @@ function TrajectoryTrail3D({
   if (!tubeData) return null;
 
   const origin = tubeData.unique[0];
+  const labelHeight = Math.max(1.5, Math.min(2.25, 1.45 + sizeScale * 0.4));
+  const labelOffsetY = Math.max(1.3, node.radius * 0.68 + 0.85);
 
   return (
     <group name="asset_trajectory_3d_weekly">
@@ -479,11 +489,11 @@ function TrajectoryTrail3D({
 
       <LabelSprite
         text={`Đầu kỳ (${trajectory.points.length}T)`}
-        position={[origin.x, origin.y + 1.85, origin.z]}
+        position={[origin.x, origin.y + labelOffsetY, origin.z]}
         bg="rgba(20, 13, 40, 0.94)"
         border="rgba(167, 139, 250, 0.85)"
         color="#ddd6fe"
-        height={1.85}
+        height={labelHeight}
         renderOrder={18}
       />
     </group>
@@ -835,7 +845,7 @@ interface SubClusterTrajectoryItem {
   trajectory: ResolvedConstellationTrajectory;
 }
 
-/** Slim 3D trajectory ribbon & live beacon for a single category sub-cluster (Crypto / DeFi / TradFi) */
+/** Slim 3D trajectory ribbon, live beacon & rotating spread-diameter compass for a sub-cluster (Crypto / DeFi / TradFi) */
 function SubClusterTrail3D({
   category,
   nodes,
@@ -844,6 +854,8 @@ function SubClusterTrail3D({
 }: SubClusterTrajectoryItem & { reducedMotion: boolean }) {
   const theme = SUB_CLUSTER_THEME[category];
   const beaconRef = useRef<THREE.Group | null>(null);
+  const compassRef = useRef<THREE.Group | null>(null);
+  const gyroRef = useRef<THREE.Mesh | null>(null);
 
   const liveWorld = useMemo(() => {
     if (nodes.length === 0) return new THREE.Vector3(0, 0, 0);
@@ -868,6 +880,48 @@ function SubClusterTrail3D({
     }
     return pts;
   }, [trajectory.points, nodes.length, liveWorld]);
+
+  const latestPt = trajectory.points[trajectory.points.length - 1];
+
+  // Match ConstellationTrail3D spread scale so sub-cluster rings accurately reflect operating range
+  const spreadWorldRadius = useMemo(() => {
+    if (nodes.length === 0) return 3.2;
+    if (nodes.length === 1) return Math.max(3.2, nodes[0].radius * 1.9);
+    let sumDistSq = 0;
+    for (const n of nodes) {
+      const dx = n.x - liveWorld.x;
+      const dy = n.y - liveWorld.y;
+      const dz = n.z - liveWorld.z;
+      sumDistSq += dx * dx + dy * dy + dz * dz;
+    }
+    const rmsWorld = Math.sqrt(sumDistSq / nodes.length);
+    const cellSpreadWorld = latestPt
+      ? (latestPt.spreadRadius / GRID_CELLS) * WORLD_SIZE
+      : rmsWorld;
+    return Math.max(3.2, Math.min(HALF_WORLD * 0.78, Math.max(rmsWorld, cellSpreadWorld)));
+  }, [nodes, liveWorld, latestPt]);
+
+  const compassTicksGeo = useMemo(() => {
+    const pts: number[] = [];
+    const tickCount = 12;
+    const innerR = spreadWorldRadius + 0.22;
+    const outerMajorR = spreadWorldRadius + 1.05;
+    const outerMinorR = spreadWorldRadius + 0.62;
+
+    for (let i = 0; i < tickCount; i += 1) {
+      const angle = (i / tickCount) * Math.PI * 2;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const outerR = i % 3 === 0 ? outerMajorR : outerMinorR;
+      pts.push(cos * innerR, 0, sin * innerR, cos * outerR, 0, sin * outerR);
+    }
+    // Subtle diameter chord linking opposite beacons across sub-cluster centroid
+    pts.push(-spreadWorldRadius, 0, 0, spreadWorldRadius, 0, 0);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    return geo;
+  }, [spreadWorldRadius]);
 
   const tubeGeometry = useMemo(() => {
     if (worldPoints.length < 2) return null;
@@ -910,17 +964,46 @@ function SubClusterTrail3D({
   useEffect(() => {
     return () => {
       beadGeometry.dispose();
+      compassTicksGeo.dispose();
     };
-  }, [beadGeometry]);
+  }, [beadGeometry, compassTicksGeo]);
+
+  // Distinct rotation speeds/directions per sub-cluster for easy visual separation
+  const compassSpeed =
+    category === AssetCategory.CRYPTO
+      ? 0.42
+      : category === AssetCategory.DEFI
+      ? -0.36
+      : 0.28;
+  const gyroTiltX =
+    category === AssetCategory.CRYPTO
+      ? Math.PI / 2 - 0.26
+      : category === AssetCategory.DEFI
+      ? Math.PI / 2 + 0.3
+      : Math.PI / 2 - 0.18;
+  const gyroTiltY =
+    category === AssetCategory.CRYPTO
+      ? 0.18
+      : category === AssetCategory.DEFI
+      ? -0.24
+      : 0.28;
 
   useFrame(({ clock }) => {
-    if (!beaconRef.current || reducedMotion) return;
-    const pulse = 1 + Math.sin(clock.getElapsedTime() * 2.1 + worldPoints.length) * 0.09;
-    beaconRef.current.scale.setScalar(pulse);
+    if (reducedMotion) return;
+    const t = clock.getElapsedTime();
+    if (beaconRef.current) {
+      const pulse = 1 + Math.sin(t * 2.1 + worldPoints.length) * 0.09;
+      beaconRef.current.scale.setScalar(pulse);
+    }
+    if (compassRef.current) {
+      compassRef.current.rotation.y = t * compassSpeed;
+    }
+    if (gyroRef.current) {
+      gyroRef.current.rotation.z = -t * compassSpeed * 0.72;
+    }
   });
 
   if (nodes.length === 0 || trajectory.points.length === 0) return null;
-  const latestPt = trajectory.points[trajectory.points.length - 1];
 
   return (
     <group name={`sub_cluster_trail_${category}`}>
@@ -955,6 +1038,85 @@ function SubClusterTrail3D({
           );
         })}
 
+      {/* Rotating Sub-Cluster Operating-Range Diameter Ring */}
+      <group position={[liveWorld.x, liveWorld.y, liveWorld.z]}>
+        {/* Outer soft additive glow halo */}
+        <mesh rotation={[Math.PI / 2, 0, 0]} renderOrder={3}>
+          <ringGeometry args={[spreadWorldRadius - 0.42, spreadWorldRadius + 0.42, 72]} />
+          <meshBasicMaterial
+            color={theme.mid}
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.16}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </mesh>
+
+        {/* Primary equatorial diameter ring */}
+        <mesh rotation={[Math.PI / 2, 0, 0]} renderOrder={4}>
+          <ringGeometry args={[spreadWorldRadius - 0.14, spreadWorldRadius + 0.14, 72]} />
+          <meshBasicMaterial
+            color={theme.dot}
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.82}
+            depthWrite={false}
+          />
+        </mesh>
+
+        {/* Rotating orbital compass arcs + radial ticks + opposite diameter beacons */}
+        <group ref={compassRef}>
+          {[0, (Math.PI * 2) / 3, (Math.PI * 4) / 3].map((startAngle, idx) => (
+            <mesh
+              key={`sub-arc-${category}-${idx}`}
+              rotation={[Math.PI / 2, 0, startAngle]}
+              renderOrder={4}
+            >
+              <ringGeometry
+                args={[spreadWorldRadius + 0.34, spreadWorldRadius + 0.6, 28, 1, 0, Math.PI * 0.42]}
+              />
+              <meshBasicMaterial
+                color={theme.end}
+                side={THREE.DoubleSide}
+                transparent
+                opacity={0.78}
+                depthWrite={false}
+              />
+            </mesh>
+          ))}
+
+          <lineSegments geometry={compassTicksGeo} renderOrder={4}>
+            <lineBasicMaterial color={theme.dot} transparent opacity={0.62} depthWrite={false} />
+          </lineSegments>
+
+          <mesh position={[spreadWorldRadius, 0, 0]} renderOrder={5}>
+            <sphereGeometry args={[0.32, 12, 10]} />
+            <meshBasicMaterial color={theme.end} />
+          </mesh>
+          <mesh position={[-spreadWorldRadius, 0, 0]} renderOrder={5}>
+            <sphereGeometry args={[0.32, 12, 10]} />
+            <meshBasicMaterial color={theme.mid} />
+          </mesh>
+        </group>
+
+        {/* Subtle counter-rotating tilted inner gyro ring */}
+        <mesh
+          ref={gyroRef}
+          rotation={[gyroTiltX, gyroTiltY, 0]}
+          renderOrder={3}
+        >
+          <ringGeometry args={[spreadWorldRadius * 0.88 - 0.09, spreadWorldRadius * 0.88 + 0.09, 64]} />
+          <meshBasicMaterial
+            color={theme.dot}
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.32}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+
       <group ref={beaconRef} position={[liveWorld.x, liveWorld.y, liveWorld.z]}>
         <mesh renderOrder={6}>
           <sphereGeometry args={[0.62, 18, 14]} />
@@ -983,7 +1145,7 @@ function SubClusterTrail3D({
 
       <LabelSprite
         text={`${theme.label} [${latestPt.col},${latestPt.layer},${latestPt.row}]`}
-        position={[liveWorld.x, liveWorld.y + 2.55, liveWorld.z]}
+        position={[liveWorld.x, liveWorld.y + 2.8, liveWorld.z]}
         bg={theme.labelBg}
         border={theme.labelBorder}
         color={theme.labelText}
@@ -994,7 +1156,11 @@ function SubClusterTrail3D({
   );
 }
 
-/** Single-draw-call slim 3D trajectories for ALL visible assets simultaneously */
+/**
+ * Single-draw-call merged tapered 3D trajectory tubes for ALL visible assets simultaneously.
+ * Each asset's tube radius scales proportionally to its sphere radius (node.radius) so large
+ * high-liquidity spheres cast thicker historical trails than small spheres.
+ */
 function AllAssetTrails3D({
   nodes,
   trajectoriesById,
@@ -1006,13 +1172,23 @@ function AllAssetTrails3D({
   visibleIds: Set<string>;
   selectedAssetId: string | null;
 }) {
-  const lineGeometry = useMemo(() => {
+  const mergedGeometry = useMemo(() => {
     const positions: number[] = [];
     const colors: number[] = [];
+    const indices: number[] = [];
+
+    const sides = 5;
     const baseColor = new THREE.Color();
     const startColor = new THREE.Color();
-    const segColorA = new THREE.Color();
-    const segColorB = new THREE.Color();
+    const segColor = new THREE.Color();
+    const tangent = new THREE.Vector3();
+    const prevTangent = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    const binormal = new THREE.Vector3();
+    const upRef = new THREE.Vector3();
+    const qRot = new THREE.Quaternion();
+
+    let vertexOffset = 0;
 
     for (const node of nodes) {
       if (!visibleIds.has(node.asset.id)) continue;
@@ -1020,60 +1196,118 @@ function AllAssetTrails3D({
       const traj = trajectoriesById.get(node.asset.id);
       if (!traj || traj.points.length < 2) continue;
 
+      const rawPts = traj.points.map((p, idx) =>
+        idx === traj.points.length - 1
+          ? new THREE.Vector3(node.x, node.y, node.z)
+          : new THREE.Vector3(cellToWorld(p.col), cellToWorld(p.layer), cellToWorld(p.row))
+      );
+
+      // Deduplicate near-identical consecutive points
+      const uniquePts: THREE.Vector3[] = [rawPts[0]];
+      for (let i = 1; i < rawPts.length; i += 1) {
+        if (rawPts[i].distanceToSquared(uniquePts[uniquePts.length - 1]) > 0.015) {
+          uniquePts.push(rawPts[i]);
+        }
+      }
+      if (uniquePts.length < 2) continue;
+
+      const curve = new THREE.CatmullRomCurve3(uniquePts, false, 'catmullrom', 0.3);
+      const sampleCount = Math.min(28, Math.max(10, uniquePts.length * 2));
+      const sampled = curve.getPoints(sampleCount);
+      // Pin final vertex to exact sphere center to prevent any floating disconnection
+      sampled[sampled.length - 1].set(node.x, node.y, node.z);
+
+      // Proportional tube thickness scaled to sphere size (midpoint reference radius = 2.0)
+      const sizeScale = Math.max(0.45, Math.min(2.0, node.radius / 2.0));
+      const baseTubeRadius = 0.085 * sizeScale;
+
       baseColor.set(node.colorHex);
       startColor.set(resolveTrendTrailStartHex(node.asset.change24h));
-      const pts = traj.points;
-      const denom = Math.max(1, pts.length - 1);
 
-      for (let i = 1; i < pts.length; i += 1) {
-        const p0 = pts[i - 1];
-        const p1 = pts[i];
-        const x0 = cellToWorld(p0.col);
-        const y0 = cellToWorld(p0.layer);
-        const z0 = cellToWorld(p0.row);
-        // Pin final endpoint to the exact continuous world coordinate of the sphere center
-        const isLast = i === pts.length - 1;
-        const x1 = isLast ? node.x : cellToWorld(p1.col);
-        const y1 = isLast ? node.y : cellToWorld(p1.layer);
-        const z1 = isLast ? node.z : cellToWorld(p1.row);
+      const ringDenom = Math.max(1, sampled.length - 1);
 
-        const t0 = (i - 1) / denom;
-        const t1 = i / denom;
-        segColorA.copy(startColor).lerp(baseColor, t0);
-        segColorB.copy(startColor).lerp(baseColor, t1);
+      for (let i = 0; i < sampled.length; i += 1) {
+        const pt = sampled[i];
+        if (i === 0) {
+          tangent.subVectors(sampled[1], sampled[0]).normalize();
+        } else if (i === sampled.length - 1) {
+          tangent.subVectors(sampled[i], sampled[i - 1]).normalize();
+        } else {
+          tangent.subVectors(sampled[i + 1], sampled[i - 1]).normalize();
+        }
+        if (tangent.lengthSq() < 0.0001) tangent.set(0, 1, 0);
 
-        positions.push(x0, y0, z0, x1, y1, z1);
-        colors.push(
-          segColorA.r, segColorA.g, segColorA.b,
-          segColorB.r, segColorB.g, segColorB.b
-        );
+        if (i === 0) {
+          upRef.set(Math.abs(tangent.y) < 0.9 ? 0 : 1, Math.abs(tangent.y) < 0.9 ? 1 : 0, 0);
+          normal.crossVectors(tangent, upRef).normalize();
+          binormal.crossVectors(tangent, normal).normalize();
+        } else {
+          qRot.setFromUnitVectors(prevTangent, tangent);
+          normal.applyQuaternion(qRot).normalize();
+          binormal.crossVectors(tangent, normal).normalize();
+        }
+        prevTangent.copy(tangent);
+
+        const t = i / ringDenom;
+        // Taper gracefully from oldest tail (0.55×) up to live sphere center (1.15×)
+        const r = baseTubeRadius * (0.55 + t * 0.6);
+        segColor.copy(startColor).lerp(baseColor, t);
+
+        for (let s = 0; s < sides; s += 1) {
+          const theta = (s / sides) * Math.PI * 2;
+          const cos = Math.cos(theta);
+          const sin = Math.sin(theta);
+          positions.push(
+            pt.x + (normal.x * cos + binormal.x * sin) * r,
+            pt.y + (normal.y * cos + binormal.y * sin) * r,
+            pt.z + (normal.z * cos + binormal.z * sin) * r
+          );
+          colors.push(segColor.r, segColor.g, segColor.b);
+        }
       }
+
+      for (let i = 0; i < sampled.length - 1; i += 1) {
+        const ringA = vertexOffset + i * sides;
+        const ringB = vertexOffset + (i + 1) * sides;
+        for (let s = 0; s < sides; s += 1) {
+          const next = (s + 1) % sides;
+          const a = ringA + s;
+          const b = ringA + next;
+          const c = ringB + s;
+          const d = ringB + next;
+          indices.push(a, c, b, b, c, d);
+        }
+      }
+
+      vertexOffset += sampled.length * sides;
     }
 
     if (positions.length === 0) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
     return geo;
   }, [nodes, trajectoriesById, visibleIds, selectedAssetId]);
 
   useEffect(() => {
     return () => {
-      lineGeometry?.dispose();
+      mergedGeometry?.dispose();
     };
-  }, [lineGeometry]);
+  }, [mergedGeometry]);
 
-  if (!lineGeometry) return null;
+  if (!mergedGeometry) return null;
 
   return (
-    <lineSegments geometry={lineGeometry} name="all_assets_trajectories_3d" renderOrder={2}>
-      <lineBasicMaterial
+    <mesh geometry={mergedGeometry} name="all_assets_trajectories_3d" renderOrder={2}>
+      <meshBasicMaterial
         vertexColors
         transparent
-        opacity={selectedAssetId ? 0.24 : 0.68}
+        opacity={selectedAssetId ? 0.24 : 0.72}
+        side={THREE.DoubleSide}
         depthWrite={false}
       />
-    </lineSegments>
+    </mesh>
   );
 }
 

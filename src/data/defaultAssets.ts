@@ -5,7 +5,7 @@ export const DEFAULT_LOCAL_CSV_URL = '/data/assets.csv';
 export const DEFAULT_GITHUB_JSON_URL = '';
 export const STORAGE_KEYS = {
   customJsonUrl: 'assetpool_github_source_url_v3',
-  assetsCache: 'assetpool_watchlist_cache_v6',
+  assetsCache: 'assetpool_watchlist_cache_v7',
   lastMarketSyncAt: 'assetpool_last_market_sync_v1',
   localVisits: 'assetpool_local_visits_v2',
   sessionVisited: 'assetpool_visited_session_v3',

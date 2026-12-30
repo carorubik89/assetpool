@@ -13,7 +13,7 @@ interface SourceModalProps {
 }
 
 const CSV_HEADER_EXAMPLE =
-  'Mã asset,Phân loại layer,Địa chỉ hợp đồng,Địa chỉ nhà phát triển,Thông tin tóm tắt asset,Định vị chức năng trong Mega Liquidity Pool,Định vị chức năng trong A2A,Định vị chức năng trong R2R';
+  'Mã asset,Layer,Nhóm thuộc Layer,Địa chỉ hợp đồng,Địa chỉ nhà phát triển,Thông tin tóm tắt asset,Định vị chức năng trong Mega Liquidity Pool,Định vị chức năng trong A2A,Định vị chức năng trong R2R,Kiểm định từ Inspecter Agent';
 
 export function SourceModal({
   isOpen,
@@ -160,7 +160,7 @@ export function SourceModal({
 
         <div className="space-y-1.5">
           <span className="text-xs font-medium text-slate-600 block">
-            Định dạng cột chính thức (Lập danh sách asset.csv)
+            Định dạng cột chính thức (asset.csv — chỉ đọc cột Layer, bỏ qua Nhóm thuộc Layer & Kiểm định)
           </span>
           <pre className="text-[11px] font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 overflow-x-auto leading-relaxed">
             {CSV_HEADER_EXAMPLE.split(',').map((col, idx) => `${idx + 1}. ${col}`).join('\n')}
