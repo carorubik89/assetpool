@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import { MathFormula } from './MathFormula';
+import { FORECAST_FORMULAS_TEX } from '../utils/trajectoryForecast';
 
 export interface IndicatorGuideModalProps {
   isOpen: boolean;
@@ -237,6 +238,56 @@ export function IndicatorGuideModal({ isOpen, onClose }: IndicatorGuideModalProp
             </div>
             <p className="text-[11px] text-slate-400">
               Lưu ý về màu sắc tinh cầu: màu <strong>Đỏ – Xám – Xanh lá</strong> luôn bám theo biến động giá 24H đồng nhất với Tab Trang chủ (không trộn chung với điểm trạng thái <MathFormula tex="\mathrm{PS}" /> hay rủi ro <MathFormula tex="\mathcal{H}" /> để tránh nhầm lẫn).
+            </p>
+          </section>
+
+          {/* 5. +12-Week Forecast Model */}
+          <section className="space-y-2.5 border-t border-slate-800 pt-5">
+            <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+              <span className="w-1.5 h-4 rounded-full bg-white" />
+              <span>5. Công thức dự đoán quỹ đạo +12 tuần (đường nét đậm màu trắng)</span>
+            </h3>
+            <p>
+              Phần đường <strong>màu trắng đậm nét</strong> nối tiếp từ vị trí hiện tại của mỗi tinh cầu, từng cụm nhóm và tâm chùm sao ra <strong>+12 tuần kế tiếp</strong>. Mô hình dùng chung một công thức động học giảm chấn kết hợp lực đẩy State Vector và hồi quy về tâm hành lang để tránh phóng vọt vô lý ra khỏi khối <MathFormula tex="256^3" />:
+            </p>
+            <div className="rounded-xl bg-[#0b1320] border border-slate-700/80 p-3.5 space-y-2.5">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                  Bước 1 — Vận tốc & gia tốc có trọng số theo thời gian
+                </span>
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.velocity} className="text-slate-100 text-[11px]" />
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.acceleration} className="text-slate-200 text-[11px] mt-1" />
+              </div>
+
+              <div className="border-t border-slate-800 pt-2">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                  Bước 2 — Lực đẩy nội tại State Vector & hệ số giảm chấn
+                </span>
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.drivingForce} className="text-sky-200 text-[11px]" />
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.damping} className="text-amber-200 text-[11px] mt-1" />
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.reversion} className="text-slate-200 text-[11px] mt-1" />
+              </div>
+
+              <div className="border-t border-slate-800 pt-2">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                  Bước 3 — Cập nhật vị trí +12 tuần & chỉ số đi kèm
+                </span>
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.step} className="text-white text-[11px]" />
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.position} className="text-white text-[11px] mt-1" />
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.psForecast} className="text-emerald-200 text-[11px] mt-1" />
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.spreadForecast} className="text-amber-200 text-[11px] mt-1" />
+              </div>
+
+              <div className="border-t border-slate-800 pt-2">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">
+                  Bước 4 — Sai số mở rộng & độ tin cậy
+                </span>
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.uncertainty} className="text-rose-200 text-[11px]" />
+                <MathFormula display tex={FORECAST_FORMULAS_TEX.confidence} className="text-slate-200 text-[11px] mt-1" />
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              <strong>Cách đọc ngắn gọn:</strong> đường trắng đi lên (<MathFormula tex="\Delta \hat{Y} > 0" />) cho thấy quán tính và dòng tiền đang kéo tài sản/cụm lên tầng chất lượng cao hơn; đường trắng đi ngang hoặc kéo ngược về tâm <MathFormula tex="\boldsymbol{\mu}" /> phản ánh lực hồi quy trung bình khi độ ổn định <MathFormula tex="\kappa" /> thấp hoặc rủi ro <MathFormula tex="\mathcal{H}" /> cao. Đây là ngoại suy cấu hình, <strong>không phải lời khuyên giao dịch hay cam kết giá</strong>.
             </p>
           </section>
         </div>

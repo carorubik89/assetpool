@@ -343,6 +343,41 @@ export const INDICATOR_META = {
     label: 'Bán kính phân tán',
     tooltip: 'Độ phân tán của các tinh cầu quanh tâm chùm sao. R tăng = phân tán; R giảm = co cụm.',
   },
+
+  // +12W State-Space Trajectory Forecast
+  FORECAST_P: {
+    tex: '\\hat{\\mathbf{p}}_{+12\\mathrm{T}}',
+    label: 'Tọa độ dự báo +12 tuần',
+    tooltip: 'Tọa độ dự đoán sau 12 tuần theo mô hình động học giảm chấn kết hợp lực đẩy State Vector và hồi quy trung bình.',
+  },
+  FORECAST_PHI: {
+    tex: '\\phi',
+    label: 'Hệ số giảm chấn quán tính',
+    tooltip: 'Độ giữ đà vận tốc giữa các tuần kế tiếp [0.58, 0.86]. κ cao giữ đà lâu hơn; ℋ cao hãm đà nhanh hơn.',
+    range: '[0.58, 0.86]',
+  },
+  FORECAST_SIGMA: {
+    tex: '\\sigma_{12}',
+    label: 'Độ bất định dự báo (+12T)',
+    tooltip: 'Bán kính vùng sai số ước lượng tại tuần +12 (mở rộng theo √h và rủi ro ℋ).',
+  },
+  FORECAST_CONF: {
+    tex: '\\mathrm{Conf}_{12}',
+    label: 'Độ tin cậy dự báo +12T',
+    tooltip: 'Độ tin cậy mô hình dự báo (18–92%) dựa trên độ sâu lịch sử tuần, độ ổn định κ và năng lượng rủi ro ℋ.',
+    range: '[18%, 92%]',
+  },
+  FORECAST_PS12: {
+    tex: '\\widehat{\\mathrm{PS}}_{+12\\mathrm{T}}',
+    label: 'PS dự báo +12 tuần',
+    tooltip: 'Điểm ưu tiên phân bổ ước lượng ở tuần +12 dựa theo độ dịch tầng Y và dòng tiền F.',
+    range: '[0, 100]',
+  },
+  FORECAST_R12: {
+    tex: '\\hat{R}_{+12\\mathrm{T}}',
+    label: 'Bán kính phân tán dự báo',
+    tooltip: 'Độ phân tán dự đoán của cụm sao/chùm sao tại tuần +12 theo vận tốc giảm chấn và hồi quy trung bình.',
+  },
 } as const satisfies Record<string, IndicatorMeta>;
 
 export type IndicatorKey = keyof typeof INDICATOR_META;

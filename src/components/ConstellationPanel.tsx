@@ -10,13 +10,18 @@ import {
 } from 'lucide-react';
 import { AssetCategory } from '../types/asset';
 import { ResolvedConstellationTrajectory } from '../types/trajectory';
+import {
+  FORECAST_FORMULAS_TEX,
+  TrajectoryForecastResult,
+} from '../utils/trajectoryForecast';
 import { SphereNode } from '../utils/geometryCoords';
 import { copyToClipboard, formatChangePercent } from '../utils/formatters';
-import { IndicatorSymbol } from './MathFormula';
+import { IndicatorSymbol, MathFormula } from './MathFormula';
 
 export interface ConstellationPanelProps {
   nodes: SphereNode[];
   trajectory: ResolvedConstellationTrajectory;
+  forecast?: TrajectoryForecastResult;
   isSyncingWeekly: boolean;
   onCollapse: () => void;
   onClose: () => void;
@@ -50,6 +55,7 @@ const CATEGORY_ORDER: AssetCategory[] = [
 export function ConstellationPanel({
   nodes,
   trajectory,
+  forecast,
   isSyncingWeekly,
   onCollapse,
   onClose,
@@ -170,8 +176,18 @@ export function ConstellationPanel({
       ``,
       `6. NHẬT KÝ TÂM CHÙM SAO (NẾN TUẦN 1W)`,
       logLines,
+      ...(forecast
+        ? [
+            ``,
+            `7. DỰ BÁO TÂM CHÙM SAO +12 TUẦN (ĐỘNG HỌC GIẢM CHẤN + STATE VECTOR)`,
+            `- Mục tiêu +12T: Tâm [${forecast.target.col}, ${forecast.target.layer}, ${forecast.target.row}] | ΔX=${signed(forecast.deltaX)}, ΔY=${signed(forecast.deltaY)}, ΔZ=${signed(forecast.deltaZ)}`,
+            `- PS TB dự báo +12T: ${forecast.target.ps.toFixed(1)} (${signed(forecast.deltaPs, 1)}) | Bán kính R dự báo: ${(forecast.target.spreadRadius ?? 0).toFixed(1)} ô (${signed(forecast.deltaSpread ?? 0, 1)})`,
+            `- Độ tin cậy: ${forecast.confidencePct}% | Sai số σ₁₂: ±${forecast.target.sigmaCells.toFixed(1)} ô | φ=${forecast.phi.toFixed(2)}`,
+            `- Xu hướng dự báo: ${forecast.trendLabel}`,
+          ]
+        : []),
       ``,
-      `Câu hỏi gợi ý cho AI: Dựa vào quỹ đạo dịch chuyển tâm chùm sao, mức độ hội tụ/phân hóa (R), và tương quan giữa 3 cụm Crypto/DeFi/TradFi, thị trường đang ở pha nào của chu kỳ? Nhóm nào đang kéo tâm chùm sao lên hoặc xuống?`,
+      `Câu hỏi gợi ý cho AI: Dựa vào quỹ đạo dịch chuyển tâm chùm sao, dự báo +12 tuần, mức độ hội tụ/phân hóa (R), và tương quan giữa 3 cụm Crypto/DeFi/TradFi, thị trường đang ở pha nào của chu kỳ? Nhóm nào đang kéo tâm chùm sao lên hoặc xuống?`,
     ].join('\n');
 
     const ok = await copyToClipboard(report);
@@ -457,6 +473,111 @@ export function ConstellationPanel({
             ))}
           </div>
         </section>
+
+        {/* +12W Constellation Forecast */}
+        {forecast && (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-white inline-flex items-center gap-1.5">
+                <span className="inline-block w-3 h-[3px] rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.85)]" />
+                <span>Dự báo tâm +12 tuần</span>
+              </h4>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 border border-white/30 text-white tabular-nums">
+                Tin cậy {forecast.confidencePct}%
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-[#0b1320] border border-white/25 p-3 space-y-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <span
+                  className={`text-[11px] font-semibold ${
+                    forecast.trendTone === 'up'
+                      ? 'text-emerald-300'
+                      : forecast.trendTone === 'down'
+                      ? 'text-rose-300'
+                      : 'text-slate-200'
+                  }`}
+                >
+                  {forecast.trendLabel}
+                </span>
+                <span className="font-mono text-[10px] text-white tabular-nums shrink-0">
+                  [{forecast.target.col}, {forecast.target.layer}, {forecast.target.row}]
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5 text-[10px] font-mono tabular-nums">
+                <div className="rounded bg-slate-900/90 px-1.5 py-1 border border-slate-800">
+                  <span className="block text-[9px] text-slate-400">
+                    <IndicatorSymbol id="DELTA_X" />
+                  </span>
+                  <span className="text-slate-100">{signed(forecast.deltaX)}</span>
+                </div>
+                <div className="rounded bg-slate-900/90 px-1.5 py-1 border border-slate-800">
+                  <span className="block text-[9px] text-slate-400">
+                    <IndicatorSymbol id="DELTA_Y" />
+                  </span>
+                  <span className={forecast.deltaY >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                    {signed(forecast.deltaY)}
+                  </span>
+                </div>
+                <div className="rounded bg-slate-900/90 px-1.5 py-1 border border-slate-800">
+                  <span className="block text-[9px] text-slate-400">
+                    <IndicatorSymbol id="FORECAST_PS12" />
+                  </span>
+                  <span className={forecast.deltaPs >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                    {forecast.target.ps.toFixed(1)}
+                  </span>
+                </div>
+                <div className="rounded bg-slate-900/90 px-1.5 py-1 border border-slate-800">
+                  <span className="block text-[9px] text-slate-400">
+                    <IndicatorSymbol id="FORECAST_R12" />
+                  </span>
+                  <span className="text-amber-300">
+                    {(forecast.target.spreadRadius ?? 0).toFixed(1)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded bg-slate-950/80 border border-slate-800/90 px-2 py-1.5 space-y-1">
+                <MathFormula
+                  display
+                  tex={FORECAST_FORMULAS_TEX.step}
+                  className="text-slate-200 text-[9px] overflow-x-auto"
+                />
+                <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 tabular-nums">
+                  <span>
+                    <IndicatorSymbol id="FORECAST_PHI" />={forecast.phi.toFixed(2)}
+                  </span>
+                  <span>
+                    <IndicatorSymbol id="FORECAST_SIGMA" />=±{forecast.target.sigmaCells.toFixed(1)} ô
+                  </span>
+                  <span>γ={forecast.gamma.toFixed(3)}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono tabular-nums">
+                {[4, 8, 12].map((wk) => {
+                  const st = forecast.steps.find((s) => s.weekOffset === wk);
+                  if (!st) return null;
+                  return (
+                    <div
+                      key={`cfc-wk-${wk}`}
+                      className="rounded bg-slate-900/75 border border-slate-800/80 px-1.5 py-1 text-center"
+                    >
+                      <span className="block text-[9px] text-white/80">+{wk}T</span>
+                      <span className="text-[9px] text-slate-300 block">
+                        [{st.col},{st.layer},{st.row}]
+                      </span>
+                      <span className="text-[9px] text-amber-300">
+                        R {(st.spreadRadius ?? 0).toFixed(1)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Weekly Centroid Log */}
         <section className="space-y-2">

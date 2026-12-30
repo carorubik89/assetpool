@@ -20,6 +20,12 @@ import {
 import { formatChangePercent, formatPriceUsd, getAssetTrend } from '../utils/formatters';
 import { SphereNode, buildSphereNodes } from '../utils/geometryCoords';
 import {
+  TrajectoryForecastResult,
+  computeAssetForecast,
+  computeConstellationForecast,
+  forecastToWorldOffsets,
+} from '../utils/trajectoryForecast';
+import {
   isWeeklySyncNeeded,
   loadLocalTrajectoryHistory,
   resolveAssetTrajectory,
@@ -119,11 +125,16 @@ interface LabelSpriteProps {
   color?: string;
   height?: number;
   renderOrder?: number;
+  /** Optional world-space Y coordinate directly below position to draw a faint vertical leader stem */
+  stemToY?: number;
+  stemColor?: string;
 }
 
 /**
  * Pure WebGL CanvasTexture sprite label — zero nested React roots, completely eliminating
  * React 19 synchronous unmount race conditions caused by @react-three/drei <Html>.
+ * When bg === 'transparent', renders clean floating text with dark stroke halo so it never
+ * obscures trajectory curves behind it.
  */
 function LabelSprite({
   text,
@@ -133,14 +144,18 @@ function LabelSprite({
   color = '#e2e8f0',
   height = 2.0,
   renderOrder = 20,
+  stemToY,
+  stemColor,
 }: LabelSpriteProps) {
+  const isTransparent = bg === 'transparent';
+
   const { texture, width } = useMemo(() => {
-    const fontSize = 28;
-    const padX = 22;
-    const canvasHeight = 52;
+    const fontSize = 30;
+    const padX = isTransparent ? 14 : 22;
+    const canvasHeight = 56;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    const font = `600 ${fontSize}px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace`;
+    const font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace`;
 
     let measured = 120;
     if (ctx) {
@@ -153,34 +168,48 @@ function LabelSprite({
     canvas.height = canvasHeight;
 
     if (ctx) {
-      const r = 10;
-      const x = 2;
-      const y = 2;
-      const w = canvasWidth - 4;
-      const h = canvasHeight - 4;
-
       ctx.clearRect(0, 0, canvasWidth, canvasHeight);
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.lineTo(x + w - r, y);
-      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-      ctx.lineTo(x + w, y + h - r);
-      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-      ctx.lineTo(x + r, y + h);
-      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
-      ctx.closePath();
 
-      ctx.fillStyle = bg;
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = border;
-      ctx.stroke();
+      if (!isTransparent) {
+        const r = 10;
+        const x = 2;
+        const y = 2;
+        const w = canvasWidth - 4;
+        const h = canvasHeight - 4;
+
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+
+        ctx.fillStyle = bg;
+        ctx.fill();
+        if (border && border !== 'transparent') {
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = border;
+          ctx.stroke();
+        }
+      }
 
       ctx.font = font;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+
+      if (isTransparent) {
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = 'rgba(5, 8, 15, 0.88)';
+        ctx.strokeText(text, canvasWidth / 2, canvasHeight / 2 + 1);
+      }
+
       ctx.fillStyle = color;
       ctx.fillText(text, canvasWidth / 2, canvasHeight / 2 + 1);
     }
@@ -195,7 +224,18 @@ function LabelSprite({
       texture: tex,
       width: height * (canvasWidth / canvasHeight),
     };
-  }, [text, bg, border, color, height]);
+  }, [text, bg, border, color, height, isTransparent]);
+
+  const stemGeo = useMemo(() => {
+    if (stemToY === undefined) return null;
+    const gap = Math.max(0.4, height * 0.52);
+    const topY = position[1] - gap;
+    if (topY <= stemToY + 0.25) return null;
+    const pts = new Float32Array([position[0], stemToY, position[2], position[0], topY, position[2]]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    return geo;
+  }, [position[0], position[1], position[2], stemToY, height]);
 
   useEffect(() => {
     return () => {
@@ -203,15 +243,33 @@ function LabelSprite({
     };
   }, [texture]);
 
+  useEffect(() => {
+    return () => {
+      stemGeo?.dispose();
+    };
+  }, [stemGeo]);
+
   return (
-    <sprite position={position} scale={[width, height, 1]} renderOrder={renderOrder}>
-      <spriteMaterial
-        map={texture}
-        transparent
-        depthTest={false}
-        depthWrite={false}
-      />
-    </sprite>
+    <group>
+      {stemGeo && (
+        <lineSegments geometry={stemGeo} renderOrder={Math.max(1, renderOrder - 2)}>
+          <lineBasicMaterial
+            color={stemColor ?? color}
+            transparent
+            opacity={0.42}
+            depthWrite={false}
+          />
+        </lineSegments>
+      )}
+      <sprite position={position} scale={[width, height, 1]} renderOrder={renderOrder}>
+        <spriteMaterial
+          map={texture}
+          transparent
+          depthTest={false}
+          depthWrite={false}
+        />
+      </sprite>
+    </group>
   );
 }
 
@@ -375,15 +433,222 @@ function AxisProjectionRays({ node }: { node: SphereNode }) {
   );
 }
 
-/** Smooth 3D weekly trajectory tube + milestone beads scaled proportionally to node.radius */
+/**
+ * Bold pure-white +12-week forecast trajectory tube + glow sheath + weekly beads
+ * + rotating target octahedron beacon (+ optional predicted spread ring).
+ * Shared across individual stars, sub-clusters, and the full constellation.
+ */
+function ForecastWhiteTrail3D({
+  forecast,
+  liveWorldX,
+  liveWorldY,
+  liveWorldZ,
+  tubeRadius,
+  beadRadius,
+  tipLabel,
+  tipLabelHeight = 1.8,
+  tipLabelOffsetY = 5.4,
+  showSpreadRing = false,
+  reducedMotion = false,
+  renderOrderBase = 7,
+}: {
+  forecast: TrajectoryForecastResult;
+  liveWorldX: number;
+  liveWorldY: number;
+  liveWorldZ: number;
+  tubeRadius: number;
+  beadRadius: number;
+  tipLabel: string;
+  tipLabelHeight?: number;
+  tipLabelOffsetY?: number;
+  showSpreadRing?: boolean;
+  reducedMotion?: boolean;
+  renderOrderBase?: number;
+}) {
+  const tipBeaconRef = useRef<THREE.Group>(null);
+
+  const worldOffsets = useMemo(
+    () => forecastToWorldOffsets(forecast, liveWorldX, liveWorldY, liveWorldZ),
+    [forecast, liveWorldX, liveWorldY, liveWorldZ]
+  );
+
+  const tubePack = useMemo(() => {
+    if (worldOffsets.length < 2) return null;
+    const pts = worldOffsets.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+    const unique: THREE.Vector3[] = [pts[0]];
+    for (let i = 1; i < pts.length; i += 1) {
+      if (pts[i].distanceToSquared(unique[unique.length - 1]) > 0.008) {
+        unique.push(pts[i]);
+      }
+    }
+    if (unique.length < 2) return null;
+
+    const curve = new THREE.CatmullRomCurve3(unique, false, 'catmullrom', 0.32);
+    const tubularSegments = Math.min(120, Math.max(28, unique.length * 6));
+    const coreGeo = new THREE.TubeGeometry(curve, tubularSegments, tubeRadius, 8, false);
+    const glowGeo = new THREE.TubeGeometry(curve, tubularSegments, tubeRadius * 1.9, 8, false);
+    return { coreGeo, glowGeo, tip: unique[unique.length - 1], pts };
+  }, [worldOffsets, tubeRadius]);
+
+  const beadGeo = useMemo(() => new THREE.SphereGeometry(beadRadius, 10, 8), [beadRadius]);
+  const tipOctGeo = useMemo(
+    () => new THREE.OctahedronGeometry(Math.max(beadRadius * 2.1, tubeRadius * 2.4), 0),
+    [beadRadius, tubeRadius]
+  );
+
+  useEffect(() => {
+    return () => {
+      tubePack?.coreGeo.dispose();
+      tubePack?.glowGeo.dispose();
+    };
+  }, [tubePack]);
+
+  useEffect(() => {
+    return () => {
+      beadGeo.dispose();
+      tipOctGeo.dispose();
+    };
+  }, [beadGeo, tipOctGeo]);
+
+  useFrame(({ clock }) => {
+    if (reducedMotion || !tipBeaconRef.current) return;
+    const t = clock.getElapsedTime();
+    tipBeaconRef.current.rotation.y = t * 1.1;
+    const pulse = 1 + Math.sin(t * 2.8) * 0.1;
+    tipBeaconRef.current.scale.setScalar(pulse);
+  });
+
+  if (!tubePack) return null;
+
+  const predSpreadWorld =
+    showSpreadRing && forecast.target.spreadRadius !== undefined
+      ? Math.max(
+          3.0,
+          Math.min(HALF_WORLD * 0.85, (forecast.target.spreadRadius / GRID_CELLS) * WORLD_SIZE)
+        )
+      : 0;
+
+  return (
+    <group name="forecast_white_trail_12w">
+      {/* Luminous outer white glow sheath */}
+      <mesh geometry={tubePack.glowGeo} renderOrder={renderOrderBase}>
+        <meshBasicMaterial
+          color="#ffffff"
+          transparent
+          opacity={0.22}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* Bold solid white +12W trajectory core */}
+      <mesh geometry={tubePack.coreGeo} renderOrder={renderOrderBase + 1}>
+        <meshBasicMaterial
+          color="#ffffff"
+          transparent
+          opacity={0.98}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* Weekly white milestone beads (+1T .. +11T) */}
+      {worldOffsets.slice(1, -1).map((pt) => {
+        const isQuarter = pt.weekOffset % 4 === 0;
+        const s = isQuarter ? 1.45 : 0.78;
+        return (
+          <mesh
+            key={`fc-bead-${pt.weekOffset}`}
+            geometry={beadGeo}
+            position={[pt.x, pt.y, pt.z]}
+            scale={[s, s, s]}
+            renderOrder={renderOrderBase + 2}
+          >
+            <meshBasicMaterial
+              color="#ffffff"
+              transparent
+              opacity={isQuarter ? 0.98 : 0.78}
+              depthWrite={false}
+            />
+          </mesh>
+        );
+      })}
+
+      {/* Rotating white octahedron target beacon at +12T */}
+      <group
+        ref={tipBeaconRef}
+        position={[tubePack.tip.x, tubePack.tip.y, tubePack.tip.z]}
+      >
+        <mesh geometry={tipOctGeo} renderOrder={renderOrderBase + 3}>
+          <meshBasicMaterial color="#ffffff" />
+        </mesh>
+        <mesh rotation={[Math.PI / 2, 0, 0]} renderOrder={renderOrderBase + 2}>
+          <ringGeometry
+            args={[
+              Math.max(beadRadius * 2.9, tubeRadius * 3.2),
+              Math.max(beadRadius * 3.6, tubeRadius * 4.0),
+              32,
+            ]}
+          />
+          <meshBasicMaterial
+            color="#ffffff"
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.85}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+
+      {/* Optional predicted spread-diameter ring at +12T for clusters & constellation */}
+      {predSpreadWorld > 0 && (
+        <mesh
+          position={[tubePack.tip.x, tubePack.tip.y, tubePack.tip.z]}
+          rotation={[Math.PI / 2, 0, 0]}
+          renderOrder={renderOrderBase}
+        >
+          <ringGeometry args={[predSpreadWorld - 0.14, predSpreadWorld + 0.14, 72]} />
+          <meshBasicMaterial
+            color="#ffffff"
+            side={THREE.DoubleSide}
+            transparent
+            opacity={0.42}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+
+      <LabelSprite
+        text={tipLabel}
+        position={[
+          tubePack.tip.x,
+          tubePack.tip.y + tipLabelOffsetY,
+          tubePack.tip.z,
+        ]}
+        bg="transparent"
+        border="transparent"
+        color="#ffffff"
+        height={tipLabelHeight}
+        stemToY={tubePack.tip.y + Math.max(beadRadius * 2.1, tubeRadius * 2.4)}
+        stemColor="#ffffff"
+        renderOrder={renderOrderBase + 24}
+      />
+    </group>
+  );
+}
+
+/** Smooth 3D weekly trajectory tube + milestone beads + bold white +12W forecast scaled proportionally to node.radius */
 function TrajectoryTrail3D({
   node,
   trajectory,
+  forecast,
   currentColorHex,
+  reducedMotion,
 }: {
   node: SphereNode;
   trajectory: ResolvedAssetTrajectory;
+  forecast: TrajectoryForecastResult;
   currentColorHex: string;
+  reducedMotion: boolean;
 }) {
   // Reference midpoint sphere radius is ~2.0 (spheres range from 1.05 to 3.65)
   const sizeScale = Math.max(0.45, Math.min(2.0, node.radius / 2.0));
@@ -489,12 +754,28 @@ function TrajectoryTrail3D({
 
       <LabelSprite
         text={`Đầu kỳ (${trajectory.points.length}T)`}
-        position={[origin.x, origin.y + labelOffsetY, origin.z]}
-        bg="rgba(20, 13, 40, 0.94)"
-        border="rgba(167, 139, 250, 0.85)"
+        position={[origin.x, origin.y + Math.max(4.0, labelOffsetY + 2.5), origin.z]}
+        bg="transparent"
+        border="transparent"
         color="#ddd6fe"
         height={labelHeight}
+        stemToY={origin.y + baseBeadRadius * 1.6}
+        stemColor="#a78bfa"
         renderOrder={18}
+      />
+
+      <ForecastWhiteTrail3D
+        forecast={forecast}
+        liveWorldX={node.x}
+        liveWorldY={node.y}
+        liveWorldZ={node.z}
+        tubeRadius={tubeRadius * 1.48}
+        beadRadius={baseBeadRadius * 0.92}
+        tipLabel={`Dự báo +12T [${forecast.target.col},${forecast.target.layer},${forecast.target.row}]`}
+        tipLabelHeight={Math.max(1.55, Math.min(2.2, 1.45 + sizeScale * 0.38))}
+        tipLabelOffsetY={4.8 + sizeScale * 1.3}
+        reducedMotion={reducedMotion}
+        renderOrderBase={8}
       />
     </group>
   );
@@ -533,13 +814,15 @@ function NeighborCorrelationBeams({
   );
 }
 
-/** 3D aggregate constellation centroid ribbon + pulsing golden orb + category sub-center tethers */
+/** 3D aggregate constellation centroid ribbon + pulsing golden orb + bold white +12W forecast */
 function ConstellationTrail3D({
   trajectory,
+  forecast,
   nodes,
   reducedMotion,
 }: {
   trajectory: ResolvedConstellationTrajectory;
+  forecast: TrajectoryForecastResult;
   nodes: SphereNode[];
   reducedMotion: boolean;
 }) {
@@ -705,11 +988,13 @@ function ConstellationTrail3D({
           {origin && (
             <LabelSprite
               text={`Đầu kỳ (${trajectory.points.length}T)`}
-              position={[origin.x, origin.y + 2.35, origin.z]}
-              bg="rgba(41, 20, 8, 0.94)"
-              border="rgba(251, 146, 60, 0.85)"
+              position={[origin.x, origin.y + 5.6, origin.z]}
+              bg="transparent"
+              border="transparent"
               color="#fed7aa"
               height={1.95}
+              stemToY={origin.y + 0.6}
+              stemColor="#fb923c"
               renderOrder={22}
             />
           )}
@@ -828,12 +1113,29 @@ function ConstellationTrail3D({
 
       <LabelSprite
         text={`Tâm chùm sao [${latestPt.col},${latestPt.layer},${latestPt.row}]`}
-        position={[latestWorld.x, latestWorld.y + 3.85, latestWorld.z]}
-        bg="rgba(36, 22, 5, 0.96)"
-        border="rgba(251, 191, 36, 0.95)"
+        position={[latestWorld.x, latestWorld.y + 8.6, latestWorld.z]}
+        bg="transparent"
+        border="transparent"
         color="#fef08a"
         height={2.3}
+        stemToY={latestWorld.y + 2.2}
+        stemColor="#fbbf24"
         renderOrder={32}
+      />
+
+      <ForecastWhiteTrail3D
+        forecast={forecast}
+        liveWorldX={latestWorld.x}
+        liveWorldY={latestWorld.y}
+        liveWorldZ={latestWorld.z}
+        tubeRadius={0.34}
+        beadRadius={0.34}
+        tipLabel={`Dự báo tâm +12T [${forecast.target.col},${forecast.target.layer},${forecast.target.row}]`}
+        tipLabelHeight={2.1}
+        tipLabelOffsetY={9.2}
+        showSpreadRing
+        reducedMotion={reducedMotion}
+        renderOrderBase={9}
       />
     </group>
   );
@@ -843,13 +1145,15 @@ interface SubClusterTrajectoryItem {
   category: AssetCategory;
   nodes: SphereNode[];
   trajectory: ResolvedConstellationTrajectory;
+  forecast: TrajectoryForecastResult;
 }
 
-/** Slim 3D trajectory ribbon, live beacon & rotating spread-diameter compass for a sub-cluster (Crypto / DeFi / TradFi) */
+/** Slim 3D trajectory ribbon, live beacon, rotating spread-diameter compass & bold white +12W forecast for a sub-cluster */
 function SubClusterTrail3D({
   category,
   nodes,
   trajectory,
+  forecast,
   reducedMotion,
 }: SubClusterTrajectoryItem & { reducedMotion: boolean }) {
   const theme = SUB_CLUSTER_THEME[category];
@@ -1145,33 +1449,53 @@ function SubClusterTrail3D({
 
       <LabelSprite
         text={`${theme.label} [${latestPt.col},${latestPt.layer},${latestPt.row}]`}
-        position={[liveWorld.x, liveWorld.y + 2.8, liveWorld.z]}
-        bg={theme.labelBg}
-        border={theme.labelBorder}
+        position={[liveWorld.x, liveWorld.y + 6.6, liveWorld.z]}
+        bg="transparent"
+        border="transparent"
         color={theme.labelText}
         height={1.9}
+        stemToY={liveWorld.y + 1.4}
+        stemColor={theme.dot}
         renderOrder={24}
+      />
+
+      <ForecastWhiteTrail3D
+        forecast={forecast}
+        liveWorldX={liveWorld.x}
+        liveWorldY={liveWorld.y}
+        liveWorldZ={liveWorld.z}
+        tubeRadius={0.24}
+        beadRadius={0.24}
+        tipLabel={`${theme.label} +12T`}
+        tipLabelHeight={1.75}
+        tipLabelOffsetY={7.2}
+        showSpreadRing
+        reducedMotion={reducedMotion}
+        renderOrderBase={7}
       />
     </group>
   );
 }
 
 /**
- * Single-draw-call merged tapered 3D trajectory tubes for ALL visible assets simultaneously.
- * Each asset's tube radius scales proportionally to its sphere radius (node.radius) so large
- * high-liquidity spheres cast thicker historical trails than small spheres.
+ * Single-draw-call merged tapered 3D trajectory tubes + bold white +12W forecast tubes
+ * and instanced white tip beacons for ALL visible assets simultaneously.
+ * Each asset's tube thickness scales proportionally to its sphere radius (node.radius).
  */
 function AllAssetTrails3D({
   nodes,
   trajectoriesById,
+  forecastsById,
   visibleIds,
   selectedAssetId,
 }: {
   nodes: SphereNode[];
   trajectoriesById: Map<string, ResolvedAssetTrajectory>;
+  forecastsById: Map<string, TrajectoryForecastResult>;
   visibleIds: Set<string>;
   selectedAssetId: string | null;
 }) {
+  const tipMeshRef = useRef<THREE.InstancedMesh>(null);
   const mergedGeometry = useMemo(() => {
     const positions: number[] = [];
     const colors: number[] = [];
@@ -1290,24 +1614,188 @@ function AllAssetTrails3D({
     return geo;
   }, [nodes, trajectoriesById, visibleIds, selectedAssetId]);
 
+  const forecastPack = useMemo(() => {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const tipTransforms: Array<{ x: number; y: number; z: number; scale: number }> = [];
+
+    const sides = 5;
+    const tangent = new THREE.Vector3();
+    const prevTangent = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    const binormal = new THREE.Vector3();
+    const upRef = new THREE.Vector3();
+    const qRot = new THREE.Quaternion();
+
+    let vertexOffset = 0;
+
+    for (const node of nodes) {
+      if (!visibleIds.has(node.asset.id)) continue;
+      if (node.asset.id === selectedAssetId) continue; // Selected star draws its own detailed ForecastWhiteTrail3D
+      const fc = forecastsById.get(node.asset.id);
+      if (!fc || fc.steps.length < 2) continue;
+
+      const worldPts = forecastToWorldOffsets(fc, node.x, node.y, node.z).map(
+        (p) => new THREE.Vector3(p.x, p.y, p.z)
+      );
+      const uniquePts: THREE.Vector3[] = [worldPts[0]];
+      for (let i = 1; i < worldPts.length; i += 1) {
+        if (worldPts[i].distanceToSquared(uniquePts[uniquePts.length - 1]) > 0.01) {
+          uniquePts.push(worldPts[i]);
+        }
+      }
+      if (uniquePts.length < 2) continue;
+
+      const curve = new THREE.CatmullRomCurve3(uniquePts, false, 'catmullrom', 0.3);
+      const sampleCount = Math.min(20, Math.max(8, uniquePts.length * 2));
+      const sampled = curve.getPoints(sampleCount);
+      sampled[0].set(node.x, node.y, node.z);
+
+      const sizeScale = Math.max(0.45, Math.min(2.0, node.radius / 2.0));
+      const baseTubeRadius = 0.128 * sizeScale;
+
+      for (let i = 0; i < sampled.length; i += 1) {
+        const pt = sampled[i];
+        if (i === 0) {
+          tangent.subVectors(sampled[1], sampled[0]).normalize();
+        } else if (i === sampled.length - 1) {
+          tangent.subVectors(sampled[i], sampled[i - 1]).normalize();
+        } else {
+          tangent.subVectors(sampled[i + 1], sampled[i - 1]).normalize();
+        }
+        if (tangent.lengthSq() < 0.0001) tangent.set(0, 1, 0);
+
+        if (i === 0) {
+          upRef.set(Math.abs(tangent.y) < 0.9 ? 0 : 1, Math.abs(tangent.y) < 0.9 ? 1 : 0, 0);
+          normal.crossVectors(tangent, upRef).normalize();
+          binormal.crossVectors(tangent, normal).normalize();
+        } else {
+          qRot.setFromUnitVectors(prevTangent, tangent);
+          normal.applyQuaternion(qRot).normalize();
+          binormal.crossVectors(tangent, normal).normalize();
+        }
+        prevTangent.copy(tangent);
+
+        // Bold white tube stays thick and crisp out to the +12W tip
+        const r = baseTubeRadius * (0.95 + (i / Math.max(1, sampled.length - 1)) * 0.15);
+
+        for (let s = 0; s < sides; s += 1) {
+          const theta = (s / sides) * Math.PI * 2;
+          const cos = Math.cos(theta);
+          const sin = Math.sin(theta);
+          positions.push(
+            pt.x + (normal.x * cos + binormal.x * sin) * r,
+            pt.y + (normal.y * cos + binormal.y * sin) * r,
+            pt.z + (normal.z * cos + binormal.z * sin) * r
+          );
+        }
+      }
+
+      for (let i = 0; i < sampled.length - 1; i += 1) {
+        const ringA = vertexOffset + i * sides;
+        const ringB = vertexOffset + (i + 1) * sides;
+        for (let s = 0; s < sides; s += 1) {
+          const next = (s + 1) % sides;
+          const a = ringA + s;
+          const b = ringA + next;
+          const c = ringB + s;
+          const d = ringB + next;
+          indices.push(a, c, b, b, c, d);
+        }
+      }
+
+      const tip = sampled[sampled.length - 1];
+      tipTransforms.push({ x: tip.x, y: tip.y, z: tip.z, scale: 0.28 * sizeScale });
+      vertexOffset += sampled.length * sides;
+    }
+
+    if (positions.length === 0) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    return { geo, tipTransforms };
+  }, [nodes, forecastsById, visibleIds, selectedAssetId]);
+
+  const tipOctGeo = useMemo(() => new THREE.OctahedronGeometry(1, 0), []);
+
+  useEffect(() => {
+    const mesh = tipMeshRef.current;
+    if (!mesh || !forecastPack) return;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < forecastPack.tipTransforms.length; i += 1) {
+      const tr = forecastPack.tipTransforms[i];
+      dummy.position.set(tr.x, tr.y, tr.z);
+      dummy.scale.setScalar(tr.scale);
+      dummy.rotation.set(0, Math.PI / 4, 0);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [forecastPack]);
+
   useEffect(() => {
     return () => {
       mergedGeometry?.dispose();
     };
   }, [mergedGeometry]);
 
-  if (!mergedGeometry) return null;
+  useEffect(() => {
+    return () => {
+      forecastPack?.geo.dispose();
+    };
+  }, [forecastPack]);
+
+  useEffect(() => {
+    return () => {
+      tipOctGeo.dispose();
+    };
+  }, [tipOctGeo]);
+
+  if (!mergedGeometry && !forecastPack) return null;
 
   return (
-    <mesh geometry={mergedGeometry} name="all_assets_trajectories_3d" renderOrder={2}>
-      <meshBasicMaterial
-        vertexColors
-        transparent
-        opacity={selectedAssetId ? 0.24 : 0.72}
-        side={THREE.DoubleSide}
-        depthWrite={false}
-      />
-    </mesh>
+    <group name="all_assets_trajectories_3d_group">
+      {mergedGeometry && (
+        <mesh geometry={mergedGeometry} name="all_assets_trajectories_3d" renderOrder={2}>
+          <meshBasicMaterial
+            vertexColors
+            transparent
+            opacity={selectedAssetId ? 0.24 : 0.72}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+
+      {forecastPack && (
+        <>
+          <mesh geometry={forecastPack.geo} name="all_assets_forecast_12w_white" renderOrder={6}>
+            <meshBasicMaterial
+              color="#ffffff"
+              transparent
+              opacity={selectedAssetId ? 0.32 : 0.94}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+            />
+          </mesh>
+          <instancedMesh
+            key={forecastPack.tipTransforms.length}
+            ref={tipMeshRef}
+            args={[tipOctGeo, undefined, forecastPack.tipTransforms.length]}
+            frustumCulled={false}
+            renderOrder={7}
+          >
+            <meshBasicMaterial
+              color="#ffffff"
+              transparent
+              opacity={selectedAssetId ? 0.38 : 0.98}
+              depthWrite={false}
+            />
+          </instancedMesh>
+        </>
+      )}
+    </group>
   );
 }
 
@@ -1556,13 +2044,16 @@ interface DarkGeometrySceneProps {
   selectedAssetId: string | null;
   hoveredAssetId: string | null;
   activeTrajectory: ResolvedAssetTrajectory | null;
+  activeForecast: TrajectoryForecastResult | null;
   activeNeighbors: NeighborCorrelation[];
   showConstellation: boolean;
   showAllTrajectories: boolean;
   showSubClusterTrails: boolean;
   subClusterTrajectories: SubClusterTrajectoryItem[];
   allTrajectoriesById: Map<string, ResolvedAssetTrajectory>;
+  allForecastsById: Map<string, TrajectoryForecastResult>;
   constellationTrajectory: ResolvedConstellationTrajectory;
+  constellationForecast: TrajectoryForecastResult;
   showAllLabels: boolean;
   isSoftwareGl: boolean;
   reducedMotion: boolean;
@@ -1582,13 +2073,16 @@ function DarkGeometryScene({
   selectedAssetId,
   hoveredAssetId,
   activeTrajectory,
+  activeForecast,
   activeNeighbors,
   showConstellation,
   showAllTrajectories,
   showSubClusterTrails,
   subClusterTrajectories,
   allTrajectoriesById,
+  allForecastsById,
   constellationTrajectory,
+  constellationForecast,
   showAllLabels,
   isSoftwareGl,
   reducedMotion,
@@ -1664,15 +2158,18 @@ function DarkGeometryScene({
         <AllAssetTrails3D
           nodes={nodes}
           trajectoriesById={allTrajectoriesById}
+          forecastsById={allForecastsById}
           visibleIds={visibleIds}
           selectedAssetId={selectedAssetId}
         />
       )}
-      {selectedNode && activeTrajectory && (
+      {selectedNode && activeTrajectory && activeForecast && (
         <TrajectoryTrail3D
           node={selectedNode}
           trajectory={activeTrajectory}
+          forecast={activeForecast}
           currentColorHex={selectedNode.colorHex}
+          reducedMotion={reducedMotion}
         />
       )}
       {selectedNode && activeNeighbors.length > 0 && (
@@ -1685,12 +2182,14 @@ function DarkGeometryScene({
             category={item.category}
             nodes={item.nodes}
             trajectory={item.trajectory}
+            forecast={item.forecast}
             reducedMotion={reducedMotion}
           />
         ))}
       {showConstellation && (
         <ConstellationTrail3D
           trajectory={constellationTrajectory}
+          forecast={constellationForecast}
           nodes={nodes}
           reducedMotion={reducedMotion}
         />
@@ -1933,9 +2432,41 @@ export function DarkGeometryView({
     return map;
   }, [activeUniverseNodes, historyFile]);
 
+  const allForecastsById = useMemo(() => {
+    const map = new Map<string, TrajectoryForecastResult>();
+    for (const node of activeUniverseNodes) {
+      const traj = allTrajectoriesById.get(node.asset.id);
+      map.set(
+        node.asset.id,
+        computeAssetForecast(
+          traj?.points ?? [],
+          { col: node.col, layer: node.layer, row: node.row },
+          {
+            ps: node.asset.sv.ps,
+            kappa: node.asset.sv.kappa,
+            hamiltonian: node.asset.sv.hamiltonian,
+            fAsset: node.asset.sv.fAsset,
+            mDir: node.asset.sv.mDir,
+          }
+        )
+      );
+    }
+    return map;
+  }, [activeUniverseNodes, allTrajectoriesById]);
+
+  const activeForecast = useMemo(() => {
+    if (!selectedNode) return null;
+    return allForecastsById.get(selectedNode.asset.id) ?? null;
+  }, [selectedNode, allForecastsById]);
+
   const constellationTrajectory = useMemo(
     () => resolveConstellationTrajectory(activeUniverseNodes, historyFile),
     [activeUniverseNodes, historyFile]
+  );
+
+  const constellationForecast = useMemo(
+    () => computeConstellationForecast(constellationTrajectory.points, { isSubCluster: false }),
+    [constellationTrajectory.points]
   );
 
   const subClusterTrajectories = useMemo<SubClusterTrajectoryItem[]>(() => {
@@ -1944,10 +2475,12 @@ export function DarkGeometryView({
       if (!enabledCategories[cat]) continue;
       const catNodes = activeUniverseNodes.filter((n) => n.asset.category === cat);
       if (catNodes.length === 0) continue;
+      const trajectory = resolveConstellationTrajectory(catNodes, historyFile);
       list.push({
         category: cat,
         nodes: catNodes,
-        trajectory: resolveConstellationTrajectory(catNodes, historyFile),
+        trajectory,
+        forecast: computeConstellationForecast(trajectory.points, { isSubCluster: true }),
       });
     }
     return list;
@@ -2196,13 +2729,16 @@ export function DarkGeometryView({
             selectedAssetId={selectedAssetId}
             hoveredAssetId={hoveredAssetId}
             activeTrajectory={hasSelection ? activeTrajectory : null}
+            activeForecast={hasSelection ? activeForecast : null}
             activeNeighbors={hasSelection ? activeNeighbors : []}
             showConstellation={showConstellation && activeUniverseNodes.length > 0}
             showAllTrajectories={showAllTrajectories}
             showSubClusterTrails={showSubClusterTrails}
             subClusterTrajectories={subClusterTrajectories}
             allTrajectoriesById={allTrajectoriesById}
+            allForecastsById={allForecastsById}
             constellationTrajectory={constellationTrajectory}
+            constellationForecast={constellationForecast}
             showAllLabels={showAllLabels}
             isSoftwareGl={glInfo.isSoftwareGl}
             reducedMotion={reducedMotion}
@@ -2409,6 +2945,7 @@ export function DarkGeometryView({
           node={selectedNode}
           allNodes={nodes}
           trajectory={activeTrajectory}
+          forecast={activeForecast ?? undefined}
           neighbors={activeNeighbors}
           totalAssets={nodes.length}
           psRank={marketStats.psRanks.get(selectedNode.asset.id) ?? 1}
@@ -2432,6 +2969,7 @@ export function DarkGeometryView({
         <ConstellationPanel
           nodes={activeUniverseNodes}
           trajectory={constellationTrajectory}
+          forecast={constellationForecast}
           isSyncingWeekly={isSyncingWeekly}
           onCollapse={() => setConstellationCollapsed(true)}
           onClose={handleCloseConstellation}
@@ -2464,7 +3002,10 @@ export function DarkGeometryView({
           <span aria-hidden="true" className="text-slate-700">·</span>
           <span>Trục Y: PS / κ</span>
           <span aria-hidden="true" className="text-slate-700">·</span>
-          <span>Quỹ đạo: Nến tuần 1w</span>
+          <span className="inline-flex items-center gap-1.5 text-white font-medium">
+            <span className="inline-block w-4 h-[3px] rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.85)]" />
+            <span>Dự báo +12T</span>
+          </span>
         </div>
       </div>
 

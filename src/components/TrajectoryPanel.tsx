@@ -9,6 +9,10 @@ import {
   X,
 } from 'lucide-react';
 import { ResolvedAssetTrajectory } from '../types/trajectory';
+import {
+  FORECAST_FORMULAS_TEX,
+  TrajectoryForecastResult,
+} from '../utils/trajectoryForecast';
 import { IndicatorSymbol, MathFormula } from './MathFormula';
 import {
   SphereNode,
@@ -33,6 +37,7 @@ export interface TrajectoryPanelProps {
   node: SphereNode;
   allNodes: SphereNode[];
   trajectory: ResolvedAssetTrajectory;
+  forecast?: TrajectoryForecastResult;
   neighbors: NeighborCorrelation[];
   totalAssets: number;
   psRank: number;
@@ -70,6 +75,7 @@ export function TrajectoryPanel({
   node,
   allNodes,
   trajectory,
+  forecast,
   neighbors,
   totalAssets,
   psRank,
@@ -196,8 +202,17 @@ export function TrajectoryPanel({
       ``,
       `5. LỊCH SỬ NẾN TUẦN GẦN NHẤT (tối đa 16 tuần)`,
       historyLines || '  (Không có dữ liệu)',
+      ...(forecast
+        ? [
+            ``,
+            `6. DỰ BÁO QUỸ ĐẠO +12 TUẦN (ĐỘNG HỌC GIẢM CHẤN + STATE VECTOR)`,
+            `- Mục tiêu +12T: Ô [${forecast.target.col}, ${forecast.target.layer}, ${forecast.target.row}] | ΔX=${signed(forecast.deltaX)}, ΔY=${signed(forecast.deltaY)}, ΔZ=${signed(forecast.deltaZ)}`,
+            `- PS dự báo +12T: ${forecast.target.ps.toFixed(1)} (${signed(forecast.deltaPs, 1)}) | Độ tin cậy: ${forecast.confidencePct}% | Sai số σ₁₂: ±${forecast.target.sigmaCells.toFixed(1)} ô`,
+            `- Hệ số giảm chấn φ=${forecast.phi.toFixed(2)} | Hồi quy γ=${forecast.gamma.toFixed(3)} | Xu hướng: ${forecast.trendLabel}`,
+          ]
+        : []),
       ``,
-      `Câu hỏi gợi ý: Dựa trên tọa độ hiện tại, quỹ đạo tuần, tương quan với các tài sản lân cận và bộ chỉ số State Vector V1.1 ở trên, hãy đánh giá xu hướng thực sự, vị thế tương đối và các kịch bản rủi ro/cơ hội của ${node.asset.symbol}.`,
+      `Câu hỏi gợi ý: Dựa trên tọa độ hiện tại, quỹ đạo tuần, dự báo +12 tuần, tương quan với các tài sản lân cận và bộ chỉ số State Vector V1.1 ở trên, hãy đánh giá xu hướng thực sự, vị thế tương đối và các kịch bản rủi ro/cơ hội của ${node.asset.symbol}.`,
     ].join('\n');
 
     const ok = await copyToClipboard(report);
@@ -502,6 +517,108 @@ export function TrajectoryPanel({
             ))}
           </div>
         </section>
+
+        {/* 4b. +12W State-Space Forecast */}
+        {forecast && (
+          <section className="space-y-2 border-t border-slate-800 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-[10px] uppercase tracking-wider font-semibold text-white inline-flex items-center gap-1.5">
+                <span className="inline-block w-3 h-[3px] rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.8)]" />
+                <span>Dự báo +12 tuần</span>
+                <IndicatorSymbol id="FORECAST_P" className="text-white normal-case" />
+              </h4>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 border border-white/30 text-white tabular-nums">
+                Tin cậy {forecast.confidencePct}%
+              </span>
+            </div>
+
+            <div className="rounded-lg bg-[#0b1320] border border-white/25 p-2.5 space-y-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <span
+                  className={`text-[11px] font-semibold ${
+                    forecast.trendTone === 'up'
+                      ? 'text-emerald-300'
+                      : forecast.trendTone === 'down'
+                      ? 'text-rose-300'
+                      : 'text-slate-200'
+                  }`}
+                >
+                  {forecast.trendLabel}
+                </span>
+                <span className="font-mono text-[10px] text-white tabular-nums shrink-0">
+                  [{forecast.target.col}, {forecast.target.layer}, {forecast.target.row}]
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5 text-[10px] font-mono tabular-nums">
+                <div className="rounded bg-slate-900/90 px-1.5 py-1 border border-slate-800">
+                  <span className="block text-[9px] text-slate-400">
+                    <IndicatorSymbol id="DELTA_X" />
+                  </span>
+                  <span className="text-slate-100">{signed(forecast.deltaX)}</span>
+                </div>
+                <div className="rounded bg-slate-900/90 px-1.5 py-1 border border-slate-800">
+                  <span className="block text-[9px] text-slate-400">
+                    <IndicatorSymbol id="DELTA_Y" />
+                  </span>
+                  <span className={forecast.deltaY >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                    {signed(forecast.deltaY)}
+                  </span>
+                </div>
+                <div className="rounded bg-slate-900/90 px-1.5 py-1 border border-slate-800">
+                  <span className="block text-[9px] text-slate-400">
+                    <IndicatorSymbol id="DELTA_Z" />
+                  </span>
+                  <span className="text-slate-100">{signed(forecast.deltaZ)}</span>
+                </div>
+                <div className="rounded bg-slate-900/90 px-1.5 py-1 border border-slate-800">
+                  <span className="block text-[9px] text-slate-400">
+                    <IndicatorSymbol id="FORECAST_PS12" />
+                  </span>
+                  <span className={forecast.deltaPs >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                    {forecast.target.ps.toFixed(0)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded bg-slate-950/80 border border-slate-800/90 px-2 py-1.5 space-y-1">
+                <MathFormula
+                  display
+                  tex={FORECAST_FORMULAS_TEX.step}
+                  className="text-slate-200 text-[9px] overflow-x-auto"
+                />
+                <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 tabular-nums">
+                  <span>
+                    <IndicatorSymbol id="FORECAST_PHI" />={forecast.phi.toFixed(2)}
+                  </span>
+                  <span>
+                    <IndicatorSymbol id="FORECAST_SIGMA" />=±{forecast.target.sigmaCells.toFixed(1)} ô
+                  </span>
+                  <span>γ={forecast.gamma.toFixed(3)}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono tabular-nums pt-0.5">
+                {[4, 8, 12].map((wk) => {
+                  const st = forecast.steps.find((s) => s.weekOffset === wk);
+                  if (!st) return null;
+                  return (
+                    <div
+                      key={`fc-wk-${wk}`}
+                      className="rounded bg-slate-900/75 border border-slate-800/80 px-1.5 py-1 text-center"
+                    >
+                      <span className="block text-[9px] text-white/80">+{wk}T</span>
+                      <span className="text-[9px] text-slate-300 block">
+                        [{st.col},{st.layer},{st.row}]
+                      </span>
+                      <span className="text-[9px] text-emerald-300">PS {st.ps.toFixed(0)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* 5. Compact Weekly History Log */}
         <section className="space-y-1.5 border-t border-slate-800 pt-3">
